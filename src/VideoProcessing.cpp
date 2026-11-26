@@ -8,6 +8,8 @@
 #include "Visualization.hpp"
 #include "EdgeProcessor.hpp"
 #include "OpticalFlowTracker.hpp"
+#include "VoKalmanFilter.hpp"
+#include <memory>
 #include <iostream>
 #include <fstream>
 #include <iomanip>
@@ -361,6 +363,47 @@ void processVideoNavigation(
     }
 
     // =========================================================================
+    // LIVE FILTER SELECTION (2026-11-26, INVESTIGATION_LOG "Causal Fusion Comparison")
+    //
+    // KF-VO (VoKalmanFilter: VO-driven position filter with a chi-square gate and consensus recovery) replaced the
+    // constant-velocity DroneKalmanFilter as the live filter wherever a VO replay file exists
+    // (CSV Files/vo_replay_<sample>.csv, scripts/causal_fusion_compare.py --export-replay). Outputs carry a "_kfvo"
+    // suffix. DRONENAV_LIVE_FILTER=kalman forces the old filter (byte-identical to before); =kfvo requires the file.
+    // Haifa / sims / optical flow have no replay file and keep DroneKalmanFilter.
+    // =========================================================================
+    std::unique_ptr<VoKalmanFilter> kfvo;
+    VoReplay vo_replay;
+    double kfvo_lat0 = 0.0, kfvo_lng0 = 0.0, kfvo_mlng = 0.0;
+    const double kfvo_mlat = 111320.0;
+    bool kfvo_started = false;
+    {
+        const char* lf = std::getenv("DRONENAV_LIVE_FILTER");
+        const std::string mode = lf ? lf : "";
+        if (!mode.empty() && mode != "kalman" && mode != "kfvo")
+            throw std::runtime_error("DRONENAV_LIVE_FILTER must be 'kalman' or 'kfvo', got '" + mode + "'");
+        const std::string replay_path = "CSV Files/vo_replay_" + video_name + ".csv";
+        const bool have_replay = std::ifstream(replay_path).good();
+        if (mode == "kfvo" && !have_replay)
+            throw std::runtime_error("DRONENAV_LIVE_FILTER=kfvo but " + replay_path + " does not exist");
+        if (mode != "kalman" && have_replay && !use_optical_flow && !use_particle_filter) {
+            vo_replay = VoReplay::load(replay_path);
+            kfvo = std::make_unique<VoKalmanFilter>(vo_replay.params);
+            if (initial_position.first != 0.0 && initial_position.second != 0.0) {
+                kfvo_lat0 = initial_position.first;
+                kfvo_lng0 = initial_position.second;
+                kfvo_mlng = 111320.0 * std::cos(kfvo_lat0 * M_PI / 180.0);
+                kfvo->initialize(0.0, 0.0);
+            }
+            algorithm_name += "_kfvo";
+            std::cout << "   Live filter: KF-VO (VO replay " << replay_path << ", " << vo_replay.steps.size()
+                      << " steps), output name " << algorithm_name << std::endl;
+        } else {
+            std::cout << "   Live filter: constant-velocity Kalman"
+                      << (mode == "kalman" ? " (DRONENAV_LIVE_FILTER=kalman)" : " (no VO replay file)") << std::endl;
+        }
+    }
+
+    // =========================================================================
     // OUTPUT SETUP
     // =========================================================================
     // WINDOW_NORMAL: user-resizable (drag the edges / maximise); KEEPRATIO letterboxes instead of stretching.
@@ -423,6 +466,7 @@ void processVideoNavigation(
     std::vector<std::pair<double, double>> raw_positions;
     std::vector<std::pair<double, double>> filtered_positions;
     std::vector<std::pair<double, double>> predicted_positions;
+    cv::Mat last_display;   // final navigation view, for DRONENAV_SAVE_SNAPSHOT
     std::vector<double> confidences;
     std::vector<double> innovations_history;
     // Ground-truth path built up progressively as frames process, same
@@ -681,7 +725,34 @@ void processVideoNavigation(
         double innovation      = 0.0;
         bool   outlier_rejected = false;
 
-        if (use_particle_filter) {
+        if (kfvo) {
+            // KF-VO: odometry step (replayed, past only) then the gated anchor update -- see VoKalmanFilter.hpp.
+            if (!kfvo->initialized()) {   // no initial position: anchor the local frame at the first raw estimate
+                kfvo_lat0 = raw_position.first;
+                kfvo_lng0 = raw_position.second;
+                kfvo_mlng = 111320.0 * std::cos(kfvo_lat0 * M_PI / 180.0);
+                kfvo->initialize(0.0, 0.0);
+            }
+            const auto it = vo_replay.steps.find(frame_idx);
+            const VoStep* step = kfvo_started && it != vo_replay.steps.end() ? &it->second : nullptr;
+            kfvo_started = true;
+            const VoKalmanFilter::Result r = kfvo->advance(
+                step, estimate.measurement_valid,
+                (raw_position.second - kfvo_lng0) * kfvo_mlng, (raw_position.first - kfvo_lat0) * kfvo_mlat,
+                estimate.inliers);
+            auto to_ll = [&](double e, double n) {
+                return std::pair<double, double>{kfvo_lat0 + n / kfvo_mlat, kfvo_lng0 + e / kfvo_mlng};
+            };
+            predicted_position = to_ll(r.pred_e, r.pred_n);
+            if (!predicted_positions.empty()) predicted_positions.back() = predicted_position;
+            filtered_position = to_ll(r.e, r.n);
+            innovation = r.innovation_m;
+            outlier_rejected = r.rejected;
+            if (r.rejected) ++outliers_rejected;
+            if (r.reset) std::cout << "   KF-VO: reset to the causal consensus at frame " << frame_idx << std::endl;
+            innovations_history.push_back(innovation);
+
+        } else if (use_particle_filter) {
             if (!kalman_initialized) {
                 particle_filter.initialize(raw_position.first, raw_position.second, 0.0, 0.0);
                 kalman_initialized = true;
@@ -872,6 +943,7 @@ void processVideoNavigation(
 
         if (StageProfiler::enabled()) StageProfiler::add("4 kalman + recall + csv + drawing", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_rest0).count());
         auto t_show0 = std::chrono::steady_clock::now();
+        last_display = display_map;
         cv::imshow("Video Navigation", display_map);
         // Always show the original colour frame — processed_frame is internal only
         cv::imshow("Video Frame", frame);
@@ -929,6 +1001,29 @@ void processVideoNavigation(
         cv::Mat graph = createErrorGraph(innovations_history,
                                          algorithm_name + " Kalman Innovation");
         cv::imshow("Tracking Stability", graph);
+    }
+
+    // End-of-run snapshot, opt-in (DRONENAV_SAVE_SNAPSHOT=1, 2026-11-26): the final navigation view, the innovation
+    // graph shown above, and the filtered error vs ground truth -> Images/run_snapshots/<algorithm>_<video>_*.png.
+    if (std::getenv("DRONENAV_SAVE_SNAPSHOT") != nullptr) {
+        mkdir("Images", 0755);
+        mkdir("Images/run_snapshots", 0755);
+        const std::string base = "Images/run_snapshots/" + algorithm_name + "_" + video_name;
+        if (!last_display.empty()) cv::imwrite(base + "_navigation.png", last_display);
+        if (!innovations_history.empty())
+            cv::imwrite(base + "_innovation.png",
+                        createErrorGraph(innovations_history, algorithm_name + " Kalman Innovation"));
+        std::vector<double> gt_err;
+        for (size_t k = 0; k < filtered_positions.size() && k < gt_positions_drawn.size(); ++k)
+            if (gt_positions_drawn[k].first != 0.0)
+                gt_err.push_back(CoordinateUtils::calculateDistance(filtered_positions[k], gt_positions_drawn[k],
+                                                                    meters_per_degree_lat, meters_per_degree_lng));
+        if (!gt_err.empty()) {
+            cv::Mat err_graph = createErrorGraph(gt_err, algorithm_name + " filtered error vs ground truth (m)");
+            cv::imwrite(base + "_error_vs_gt.png", err_graph);
+            cv::imshow("Error vs Ground Truth", err_graph);
+        }
+        std::cout << "   Snapshot saved: " << base << "_{navigation,innovation,error_vs_gt}.png" << std::endl;
     }
 
     std::cout << "\nPress any key to close (closes automatically in "

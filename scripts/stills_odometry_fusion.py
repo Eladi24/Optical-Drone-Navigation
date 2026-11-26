@@ -211,7 +211,8 @@ def dead_reckon(odo, start=(0.0, 0.0)):
 
 # ---------------------------------------------------------------- fusion
 def local_consensus(p, a_idx, ax, ay, half=HALF_WIN, r_agree=R_AGREE, min_support=MIN_SUPPORT,
-                    path_s=None, half_m=None, offset_model="loclin", min_span_m=None, decoy_guard=False):
+                    path_s=None, half_m=None, offset_model="loclin", min_span_m=None, decoy_guard=False,
+                    only=None):
     """Window = anchors within +-half STILLS of still i, or -- when half_m is given -- within +-half_m METRES of
     path distance along the dead-reckoned odometry track (path_s, cumulative, no GPS). The still-count window
     silently changes meaning with the capture rate: +-10 stills is +-800-950 m on UAV-VisLoc but +-34 m on AerialVL
@@ -227,7 +228,8 @@ def local_consensus(p, a_idx, ax, ay, half=HALF_WIN, r_agree=R_AGREE, min_suppor
     n = len(p)
     o = np.column_stack([ax - p[a_idx, 0], ay - p[a_idx, 1]])
     est = np.full((n, 2), np.nan)
-    for i in range(n):
+    # only (2026-11-26, causal_fusion_compare.py): evaluate just these stills (others stay NaN); None = all, unchanged.
+    for i in (range(n) if only is None else only):
         if half_m is not None:
             c = np.where(np.abs(path_s[a_idx] - path_s[i]) <= half_m)[0]
         else:

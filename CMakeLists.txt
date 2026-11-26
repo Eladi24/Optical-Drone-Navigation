@@ -84,6 +84,7 @@ add_library(DroneNavigation
     src/CoordinateUtils.cpp
     src/MapUtils.cpp
     src/KalmanFilter.cpp
+    src/VoKalmanFilter.cpp
     src/ParticleFilter.cpp
     
     # Video processing
