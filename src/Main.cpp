@@ -722,8 +722,62 @@ void runDatasetPipelineForSample(const DatasetSampleConfig& cfg,
         grid_geom.crop_meters);
 }
 
+static void printUsage(const char *prog)
+{
+    std::cerr << "Usage: " << prog << " <algorithm> [location] [filter]\n"
+              << "  algorithm: orb sift hybrid akaze optical_flow split split_deit split_xfeat split_learned\n"
+              << "             split_disk split_learned_disk split_finetuned_disk split_finetuned_dino\n"
+              << "             split_finetuned_disk_refined split_vlad_disk split_vlad_disk_k20\n"
+              << "             split_vlad_xfeat (dataset default) split_vlad_orb\n"
+              << "  location:  j (Jerusalem sim)  m (Manhattan sim)  h (Haifa video)  d (UAV-VisLoc/AerialVL dataset)\n"
+              << "             s (same-domain diagnostic); omitted = j+m+h\n"
+              << "  filter:    with h a Haifa sample 1|2|3; with d a substring of the sample name (use full names,\n"
+              << "             e.g. uavvisloc_01)" << std::endl;
+}
+
+// Startup record of every runtime switch (2026-11-29): a run log must say which configuration produced it. Keep this list
+// in sync with every std::getenv("DRONENAV_*") in src/ (CLAUDE.md lists what each one does).
+static void printActiveSwitches()
+{
+    struct Switch { const char *name; const char *when_unset; };
+    static const Switch kSwitches[] = {
+        {"DRONENAV_LIVE_FILTER",        "kfvo where CSV Files/vo_replay_<sample>.csv exists, else old Kalman"},
+        {"DRONENAV_RECENTRE",           "1 re-centring pass where supported (XFeat/ORB split_*)"},
+        {"DRONENAV_NO_RECENTRE",        "re-centring on"},
+        {"DRONENAV_NO_FOOTPRINT_CROPS", "footprint-matched crops below 225 m footprint"},
+        {"DRONENAV_NO_HEADING_PREWARP", "compass pre-warp on (dataset pipeline)"},
+        {"DRONENAV_SAVE_VIDEO",         "no output videos"},
+        {"DRONENAV_SAVE_SNAPSHOT",      "no end-of-run snapshots"},
+        {"DRONENAV_PROFILE",            "no stage profiling"},
+        {"DRONENAV_MAX_FRAMES",         "all frames (only read with DRONENAV_PROFILE)"},
+        {"DRONENAV_QUERY_THREADS",      "default DISK query threads"},
+    };
+    std::cout << "Runtime switches (build: ONNX "
+#ifdef DRONENAV_HAS_ONNX
+              << "ON"
+#else
+              << "OFF"
+#endif
+              << "):\n";
+    for (const auto &s : kSwitches)
+    {
+        const char *v = std::getenv(s.name);
+        std::cout << "  " << std::left << std::setw(28) << s.name << std::right
+                  << (v ? std::string("= ") + v : std::string("unset -> ") + s.when_unset) << "\n";
+    }
+    std::cout << std::flush;
+}
+
 int main(int argc, char **argv)
 {
+    printActiveSwitches();
+    // No default algorithm (2026-11-29): a missing or misspelt name used to fall through to HYBRID, the one estimator
+    // CLAUDE.md says never to default to (confidence-boost bug), so a typo silently produced a different experiment.
+    if (argc < 2)
+    {
+        printUsage(argv[0]);
+        return 2;
+    }
     PositionAlgorithm algorithm = PositionAlgorithm::HYBRID;
     bool run_jerusalem = true;
     bool run_manhattan = true;
@@ -775,7 +829,11 @@ int main(int argc, char **argv)
         else if (algo_str == "split_vlad_orb")
             algorithm = PositionAlgorithm::SPLIT_VLAD_ORB;
         else
-            std::cout << "Unknown algorithm '" << algo_str << "', using HYBRID." << std::endl;
+        {
+            std::cerr << "Unknown algorithm '" << algo_str << "'." << std::endl;
+            printUsage(argv[0]);
+            return 2;
+        }
     }
     if (argc > 2)
     {
@@ -792,7 +850,12 @@ int main(int argc, char **argv)
         else if (sim_str == "s")
             run_selfref = true;
         else
-            run_jerusalem = run_manhattan = run_haifa = true;
+        {
+            // Was: anything else silently ran j+m+h (live Google Maps fetches). Same failure class as the algorithm.
+            std::cerr << "Unknown location '" << sim_str << "'." << std::endl;
+            printUsage(argv[0]);
+            return 2;
+        }
     }
     // Optional 4th arg: a per-sample filter, meaning differs by location --
     // restricts the Haifa loop to a single sample number (1-3) when

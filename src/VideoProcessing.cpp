@@ -760,12 +760,15 @@ void processVideoNavigation(
                 std::cout << "   ✓ Particle filter initialized at frame " << frame_idx << std::endl;
             } else {
                 // The particle filter's update step uses the entire list of
-                // geometrically consistent candidates from the estimator. Each
-                // candidate "pulls" the particle weights towards its location,
-                // with the pull strength proportional to its score (inlier count).
-                // This is fundamentally more robust than the Kalman filter's
-                // single-measurement update, as it can recover from a single
-                // bad-but-high-scoring raw match.
+                // candidates from the estimator: each particle is reweighted by
+                // its Gaussian likelihood to the NEAREST candidate position.
+                // NOTE (corrected 2026-11-29): candidate scores (inlier counts)
+                // are IGNORED -- ParticleFilter::update never reads cand.second,
+                // so a 5-inlier decoy pulls as hard as a 200-inlier match. The
+                // positions are also grid-crop centres, not homography
+                // positions, and there is no odometry. This path is hard-coded
+                // off and is not a fair competitor as written; the evaluated
+                // particle filter is PF-VO in scripts/causal_fusion_compare.py.
                 filtered_position = particle_filter.update(estimate.candidates, confidence);
             }
             // Innovation and outlier rejection are concepts for a single-hypothesis

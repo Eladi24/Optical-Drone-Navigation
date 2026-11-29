@@ -2,7 +2,9 @@
 #include <opencv2/imgproc.hpp>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <limits>
+#include <string>
 
 namespace {
 bool valid(const NavigationView::LatLng& p) { return p.first != 0.0 || p.second != 0.0; }
@@ -73,6 +75,19 @@ cv::Point NavigationView::panelOrigin(int i) const
     return {c * (base_.cols + kGap), legendHeight() + titleHeight() + r * (titleHeight() + base_.rows + kGap)};
 }
 
+bool NavigationView::edgePoint(cv::Point2d p, cv::Size panel, int inset, cv::Point2d& edge)
+{
+    if (p.x >= 0.0 && p.y >= 0.0 && p.x <= panel.width - 1.0 && p.y <= panel.height - 1.0) return false;
+    const cv::Point2d c((panel.width - 1) / 2.0, (panel.height - 1) / 2.0);
+    const double hx = std::max(0.0, c.x - inset), hy = std::max(0.0, c.y - inset);
+    const cv::Point2d d = p - c;   // non-zero: p is outside, c inside
+    double t = std::numeric_limits<double>::infinity();
+    if (std::abs(d.x) > 1e-12) t = std::min(t, hx / std::abs(d.x));
+    if (std::abs(d.y) > 1e-12) t = std::min(t, hy / std::abs(d.y));
+    edge = c + d * t;
+    return true;
+}
+
 cv::Point2d NavigationView::toPanel(double lat, double lng) const
 {
     const cv::Point p = to_px_(lat, lng);
@@ -115,10 +130,75 @@ cv::Mat NavigationView::render(const std::vector<LatLng>& gt_drawn, const std::v
         }
     };
 
+    // Off-panel markers (see edgePoint). Raw matches: a short tick on the border per match + a running count. Current
+    // estimate: an arrow on the border pointing at it, labelled with its distance from the current truth (or start).
+    const cv::Size psz = base_.size();
+    const double u0 = ui_;
+    auto label = [&](cv::Mat& img, const std::string& txt, cv::Point at, const cv::Scalar& col) {
+        int base = 0;
+        const double fs = 0.5 * u0;
+        const int th = std::max(1, static_cast<int>(std::lround(u0)));
+        const cv::Size ts = cv::getTextSize(txt, cv::FONT_HERSHEY_SIMPLEX, fs, th, &base);
+        at.x = std::clamp(at.x, 4, std::max(4, img.cols - ts.width - 4));
+        at.y = std::clamp(at.y, ts.height + 4, std::max(ts.height + 4, img.rows - base - 4));
+        cv::rectangle(img, at + cv::Point(-3, base + 2), at + cv::Point(ts.width + 3, -ts.height - 3), kChrome, -1);
+        cv::putText(img, txt, at, cv::FONT_HERSHEY_SIMPLEX, fs, col, th, cv::LINE_AA);
+    };
+    auto offPanelEstimate = [&](cv::Mat& img) {
+        if (!cur_est) return;
+        cv::Point2d e;
+        const cv::Point2d p = toPanel(cur_est->first, cur_est->second);
+        if (!edgePoint(p, psz, static_cast<int>(std::lround(14 * u0)), e)) return;
+        cv::Point2d dir = p - e;
+        dir *= 1.0 / std::max(1e-9, std::hypot(dir.x, dir.y));
+        const double len = 26 * u0;
+        const cv::Point tip(static_cast<int>(std::lround(e.x + dir.x * 10 * u0)),
+                            static_cast<int>(std::lround(e.y + dir.y * 10 * u0)));
+        const cv::Point tail(static_cast<int>(std::lround(tip.x - dir.x * len)),
+                             static_cast<int>(std::lround(tip.y - dir.y * len)));
+        cv::arrowedLine(img, tail, tip, cv::Scalar(0, 0, 0), std::max(3, static_cast<int>(std::lround(5 * u0))),
+                        cv::LINE_AA, 0, 0.45);
+        cv::arrowedLine(img, tail, tip, kEstimate, std::max(2, static_cast<int>(std::lround(3 * u0))), cv::LINE_AA, 0,
+                        0.45);
+        const LatLng* ref = cur_gt ? cur_gt : (valid(start) ? &start : nullptr);
+        std::string txt = "estimate off-panel";
+        if (ref) {
+            const cv::Point2d r = toPanel(ref->first, ref->second);
+            const double m = std::hypot(p.x - r.x, p.y - r.y) / scale_ * mpp_;
+            char buf[64];
+            std::snprintf(buf, sizeof(buf), m >= 1000.0 ? "estimate %.1f km off" : "estimate %.0f m off",
+                          m >= 1000.0 ? m / 1000.0 : m);
+            txt = buf;
+        }
+        label(img, txt, cv::Point(static_cast<int>(std::lround(tail.x - dir.x * 8 * u0 - (dir.x > 0 ? 140 * u0 : 0))),
+                                  static_cast<int>(std::lround(tail.y - dir.y * 12 * u0))), kEstimate);
+    };
+
     cv::Mat est = base_.clone();
-    for (const auto& r : raw) if (valid(r)) cv::circle(est, pt(r), 2, kRawDot, -1, cv::LINE_AA);
+    int raw_off = 0;
+    const int tick_inset = static_cast<int>(std::lround(3 * u0));
+    for (const auto& r : raw) {
+        if (!valid(r)) continue;
+        cv::Point2d e;
+        const cv::Point2d p = toPanel(r.first, r.second);
+        if (edgePoint(p, psz, tick_inset, e)) {
+            ++raw_off;
+            cv::Point2d dir = p - e;
+            dir *= 1.0 / std::max(1e-9, std::hypot(dir.x, dir.y));
+            const cv::Point a(static_cast<int>(std::lround(e.x)), static_cast<int>(std::lround(e.y)));
+            const cv::Point b(static_cast<int>(std::lround(e.x - dir.x * 7 * u0)),
+                              static_cast<int>(std::lround(e.y - dir.y * 7 * u0)));
+            cv::line(est, a, b, kRawDot, std::max(1, static_cast<int>(std::lround(2 * u0))), cv::LINE_AA);
+        } else {
+            cv::circle(est, pt(r), 2, kRawDot, -1, cv::LINE_AA);
+        }
+    }
     drawPath(est, filtered, kEstimate, 2);
     decorate(est, false, true);
+    if (raw_off > 0)
+        label(est, std::to_string(raw_off) + " raw off-panel", cv::Point(static_cast<int>(10 * u0),
+              static_cast<int>(est.rows - 12 * u0)), kRawDot);
+    offPanelEstimate(est);
 
     std::vector<cv::Mat> panels;
     std::vector<std::string> titles;
@@ -138,6 +218,7 @@ cv::Mat NavigationView::render(const std::vector<LatLng>& gt_drawn, const std::v
         drawPath(ov, gt_drawn, kTruth, 2);
         drawPath(ov, filtered, kEstimate, 2);
         decorate(ov, true, true);
+        offPanelEstimate(ov);
 
         panels = {truth, est, ov};
         titles = {"TRUTH", "ESTIMATE", "OVERLAY + ERROR"};

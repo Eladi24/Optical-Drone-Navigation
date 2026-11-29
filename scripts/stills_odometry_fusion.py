@@ -404,7 +404,11 @@ def run_flight(flight, estimator, calib, oracle=False, plot=True, min_inliers=0,
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--estimator", default="split_vlad_disk")
+    # CLI defaults = the recommended command (2026-11-29; CLAUDE.md "Fusion consensus offset"): --min-inliers 16 --gate-r 100
+    # --prior steplen --fill bridge --half 10 (UAV-VisLoc; use --half-m 870 at other capture rates). Numbers logged before
+    # 2026-11-29 with bare defaults used: --estimator split_vlad_disk --min-inliers 0 --gate-r 0 --prior speed
+    # --fill forward --half 40. Library defaults (local_consensus etc.) are unchanged.
+    ap.add_argument("--estimator", default="split_vlad_xfeat")
     ap.add_argument("--flights", default=",".join(DEV + VAL),
                     help="default dev+val; held-out (02,05,06,11) only when passed explicitly")
     ap.add_argument("--recalibrate", action="store_true")
@@ -416,18 +420,18 @@ def main():
                     help="prefer a consensus cluster that provably cannot be a single fixed-location decoy (see local_consensus)")
     ap.add_argument("--per-still-out", default=None,
                     help="write Frame (0-based video index),Fused_Err_M per still; one flight only")
-    ap.add_argument("--min-inliers", type=int, default=0, help="drop anchors with fewer inliers")
+    ap.add_argument("--min-inliers", type=int, default=16, help="drop anchors with fewer inliers")
     ap.add_argument("--r-agree", type=float, default=R_AGREE, help="consensus agreement radius (m)")
     ap.add_argument("--no-plot", action="store_true")
-    ap.add_argument("--half", type=int, default=HALF_WIN, help="consensus window, stills either side")
+    ap.add_argument("--half", type=int, default=10, help="consensus window, stills either side")
     ap.add_argument("--half-m", type=float, default=None,
                     help="consensus window in METRES of odometry path either side (overrides --half); "
                          "portable across capture rates. 870 = what --half 10 spans on UAV-VisLoc dev")
-    ap.add_argument("--gate-r", type=float, default=0.0,
-                    help=">0: keep a still's own anchor when within this many m of consensus, fill gaps")
-    ap.add_argument("--prior", choices=("speed", "steplen"), default="speed",
+    ap.add_argument("--gate-r", type=float, default=100.0,
+                    help="0 = off; >0: keep a still's own anchor when within this many m of consensus, fill gaps")
+    ap.add_argument("--prior", choices=("speed", "steplen"), default="steplen",
                     help="weak prior for failed VO pairs: recent speed*dt (original) or recent step length")
-    ap.add_argument("--fill", choices=("forward", "bridge"), default="forward",
+    ap.add_argument("--fill", choices=("forward", "bridge"), default="bridge",
                     help="with --gate-r: fill gaps from the nearest covered still, or bridge from both sides")
     ap.add_argument("--offset-model", choices=("mean", "loclin"), default="loclin",
                     help="consensus offset: local-linear fit along the odometry path evaluated at the still (default "

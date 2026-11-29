@@ -105,3 +105,53 @@ TEST(NavigationView, LayoutFollowsThePanelShape)
     const cv::Mat bout = big.render(gt, gt, gt, gt.front());
     EXPECT_EQ(bout.rows, big.legendHeight() + 2 * (big.titleHeight() + big.panelSize().height) + NavigationView::kGap);
 }
+
+// Off-panel markers (2026-11-29): points outside the GT crop used to be clipped away silently.
+TEST(NavigationView, EdgePointProjectsOutsidePointsOntoTheInsetBorder)
+{
+    const cv::Size panel(101, 51);   // centre (50, 25)
+    cv::Point2d e(-1, -1);
+    EXPECT_FALSE(NavigationView::edgePoint({10, 10}, panel, 3, e));   // inside: untouched
+    EXPECT_EQ(e, cv::Point2d(-1, -1));
+
+    ASSERT_TRUE(NavigationView::edgePoint({1000, 25}, panel, 3, e));   // due east -> right border, same row
+    EXPECT_NEAR(e.x, 97.0, 1e-9);
+    EXPECT_NEAR(e.y, 25.0, 1e-9);
+
+    ASSERT_TRUE(NavigationView::edgePoint({50, -500}, panel, 3, e));   // due north -> top border
+    EXPECT_NEAR(e.x, 50.0, 1e-9);
+    EXPECT_NEAR(e.y, 3.0, 1e-9);
+
+    ASSERT_TRUE(NavigationView::edgePoint({250, 125}, panel, 0, e));   // 2:1 diagonal hits the bottom first
+    EXPECT_NEAR(e.y, 50.0, 1e-9);
+    EXPECT_NEAR(e.x, 100.0, 1e-9);   // and it lies on the ray from the centre: (200,100)*(25/100)
+}
+
+TEST(NavigationView, OffPanelMatchAndEstimateAreMarkedOnTheBorder)
+{
+    const cv::Mat map = testutil::makeTexture(2000, 2000, 7);
+    const std::vector<LL> gt = {{0.40, 0.30}, {0.40, 0.50}, {0.60, 0.50}};
+    const NavigationView view(map, toyProjection(), &gt, 1.0, 400, 50.0);   // crop (250..550, 350..650)
+    // Last estimate ~1 km due east of the crop (x = 1500 px, the panel centre's row); a raw match ~1 km due south.
+    const LL far_east{0.50, 1.50}, far_south{1.50, 0.40};
+    const std::vector<LL> raw = {gt[0], gt[1], far_south};
+    const std::vector<LL> filt = {gt[0], gt[1], far_east};
+    const cv::Mat out = view.render(gt, raw, filt, gt.front());
+    const cv::Mat with_none = view.render(gt, {gt[0], gt[1], gt[2]}, {gt[0], gt[1], gt[2]}, gt.front());
+
+    const cv::Size p = view.panelSize();
+    const cv::Point o1 = view.panelOrigin(1);
+    const cv::Rect east(o1.x + p.width - 40, o1.y + p.height / 2 - 30, 40, 60);    // estimate panel, east edge
+    const cv::Rect south(o1.x + p.width / 2 - 30, o1.y + p.height - 20, 60, 20);   // ... south edge
+    auto count = [&](const cv::Mat& img, cv::Vec3b c, const cv::Rect& r) {
+        int n = 0;
+        for (int y = r.y; y < r.br().y; ++y)
+            for (int x = r.x; x < r.br().x; ++x) n += img.at<cv::Vec3b>(y, x) == c;
+        return n;
+    };
+    const cv::Vec3b magenta(255, 0, 255), raw_col(230, 200, 60);
+    EXPECT_GT(count(out, magenta, east), 20);          // estimate arrow on the east border
+    EXPECT_GT(count(out, raw_col, south), 3);          // raw-match tick on the south border
+    EXPECT_EQ(count(with_none, magenta, east), 0);     // nothing there when everything is on-panel
+    EXPECT_EQ(count(with_none, raw_col, south), 0);
+}

@@ -43,3 +43,17 @@ if(DRONENAV_ENABLE_ONNX)
     dronenav_add_test(test_local_only local_only
         test_matcher_cache.cpp)
 endif()
+
+# Command-line contract of Main (2026-11-29). A missing or misspelt algorithm used to fall through to HYBRID (the
+# estimator never to default to) and still run -- a silent different experiment. The misspelt case uses location "d" with
+# a filter matching no sample, so even the old behaviour exits quickly without network access; the regex distinguishes
+# the new error ("'.") from the old "', using HYBRID." message.
+# (Mutation-testing caveat: the old NO-argument behaviour runs j+m+h, which fetches Google Maps if config.ini exists.)
+add_test(NAME main_cli_requires_algorithm COMMAND Main)
+set_tests_properties(main_cli_requires_algorithm PROPERTIES LABELS unit PASS_REGULAR_EXPRESSION "Usage: ")
+add_test(NAME main_cli_rejects_unknown_algorithm COMMAND Main orbb d no_such_sample)
+set_tests_properties(main_cli_rejects_unknown_algorithm PROPERTIES LABELS unit
+    PASS_REGULAR_EXPRESSION "Unknown algorithm 'orbb'\\.")
+add_test(NAME main_switch_list_complete
+    COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/src -P ${CMAKE_CURRENT_SOURCE_DIR}/check_switch_list.cmake)
+set_tests_properties(main_switch_list_complete PROPERTIES LABELS unit)

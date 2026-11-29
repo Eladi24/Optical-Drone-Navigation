@@ -53,6 +53,12 @@ public:
     // (ties: fewer rows). Public so the choice can be tested without a map.
     static cv::Size chooseLayout(int k, cv::Size panel);
 
+    // Off-panel markers (2026-11-29): the crop is the GT path box + margin, so a bad match or a lost estimate (km-scale
+    // plateau) used to be clipped away silently -- exactly the frames worth seeing. A point outside the panel is shown
+    // on the border, where the ray from the panel centre towards it leaves the panel inset by `inset` px. Returns false
+    // (and leaves `edge` alone) when the point is inside the panel.
+    static bool edgePoint(cv::Point2d p, cv::Size panel, int inset, cv::Point2d& edge);
+
 private:
     Project  to_px_;
     double   mpp_;
