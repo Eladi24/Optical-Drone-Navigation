@@ -38,6 +38,11 @@ struct DatasetSampleConfig {
     // Synthetic assembled video (see DatasetVideoAssembler.hpp) -- cached like
     // Haifa's preprocessed video.
     std::string video_path;      // Videos/dataset_<sample_name>.avi
+
+    // KF-VO causal-consensus window (2026-11-29, live stills VO; was carried by the VO replay file's header):
+    // < 0 -> +-10 stills (UAV-VisLoc, ~3 s capture); >= 0 -> metres of odometry path either side (AerialVL 2 Hz: 870 m,
+    // the distance +-10 stills span on UAV-VisLoc -- CLAUDE.md "Distances, not frame counts").
+    double consensus_half_m = -1.0;
 };
 
 // Flight 03 (Taizhou-1): re-enabled as part of STRATEGY.md Phase 0's dev
@@ -294,6 +299,7 @@ inline std::vector<DatasetSampleConfig> getDatasetSamples() {
         "Datasets/aerialvl_coordinates_range.csv",
         "aerialvl_large",
         "Videos/dataset_uavvisloc_av2.avi",
+        /*consensus_half_m=*/870.0,
     });
     samples.push_back({
         "uavvisloc_av1", "uavvisloc",
@@ -303,6 +309,7 @@ inline std::vector<DatasetSampleConfig> getDatasetSamples() {
         "Datasets/aerialvl_coordinates_range.csv",
         "aerialvl_large",
         "Videos/dataset_uavvisloc_av1.avi",
+        /*consensus_half_m=*/870.0,
     });
     // av3/av4 (2026-11-24): FRESH test sequences from parts 019-021, never seen by any design decision. Same adapter
     // and conventions as av1/av2. av3 = short_trajtr/2023-03-11-11-48-35 (midday, another day; 921 of 922 frames, one
@@ -315,6 +322,7 @@ inline std::vector<DatasetSampleConfig> getDatasetSamples() {
         "Datasets/aerialvl_coordinates_range.csv",
         "aerialvl_large",
         "Videos/dataset_uavvisloc_av3.avi",
+        /*consensus_half_m=*/870.0,
     });
     samples.push_back({
         "uavvisloc_av4", "uavvisloc",
@@ -324,6 +332,7 @@ inline std::vector<DatasetSampleConfig> getDatasetSamples() {
         "Datasets/aerialvl_coordinates_range.csv",
         "aerialvl_large",
         "Videos/dataset_uavvisloc_av4.avi",
+        /*consensus_half_m=*/870.0,
     });
     // Heading-tracked variants (2026-11-26, INVESTIGATION_LOG "AerialVL Heading Sign Sweep" + pre-registration):
     // same images and video cache as the base sequence, but Phi1 from the camera-only VO turns
@@ -337,6 +346,7 @@ inline std::vector<DatasetSampleConfig> getDatasetSamples() {
         "Datasets/aerialvl_coordinates_range.csv",
         "aerialvl_large",
         "Videos/dataset_uavvisloc_av2.avi",
+        /*consensus_half_m=*/870.0,
     });
 
     return samples;

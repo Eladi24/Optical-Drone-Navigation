@@ -4,7 +4,8 @@
 //     <flight>       UAV-VisLoc-format flight folder name under Datasets/UAV_VisLoc_dataset (01, av2, ...)
 //     --input jpeg   (default) the original JPEGs, decoded like the Python reference (IMREAD_REDUCED_GRAYSCALE_4)
 //                    -> CSV Files/stills_vo_cpp_uavvisloc_<flight>.csv        (port-fidelity check, Stage A)
-//     --input video  the frames the live loop sees (Videos/dataset_uavvisloc_<flight>.avi, MJPG, resized to 1/4)
+//     --input video  the frames the live loop sees (Videos/dataset_uavvisloc_<flight>.avi, MJPG, resized to 1/4;
+//                    assembled first, as Main does, when the cache is missing)
 //                    -> CSV Files/stills_vo_cppvideo_uavvisloc_<flight>.csv   (input-domain check, Stage B)
 //
 // Pre-registered acceptance (INVESTIGATION_LOG "Stills VO C++ Port", committed before the first run), design flights
@@ -13,11 +14,13 @@
 //   on pairs ok in both; KF-VO combined mean and median each within +-2 m of KF-VO on the Python VO (both with the
 //   causal pre-first-ok rule). Fail -> diagnose, no Stage B.
 //   Stage B (video vs Stage A): the same three criteria. Fail -> the live loop reads the original JPEG by path.
+#include "DatasetVideoAssembler.hpp"
 #include "StillsVisualOdometry.hpp"
 
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/videoio.hpp>
 #include <chrono>
+#include <filesystem>
 #include <iostream>
 #include <string>
 
@@ -47,6 +50,10 @@ int main(int argc, char** argv)
             full_w = first.cols; full_h = first.rows;
         } else {
             const std::string vid = "Videos/dataset_uavvisloc_" + fl + ".avi";
+            // Missing cache -> assemble it exactly as Main does (same function, same frames the live loop decodes).
+            if (!std::filesystem::exists(vid) &&
+                !assembleDatasetVideo(dir + "/drone", fl, static_cast<int>(rows.size()), vid))
+                throw std::runtime_error("could not assemble " + vid);
             if (!cap.open(vid)) throw std::runtime_error("cannot open " + vid + " (run Main once to assemble it)");
             full_w = static_cast<int>(cap.get(cv::CAP_PROP_FRAME_WIDTH));
             full_h = static_cast<int>(cap.get(cv::CAP_PROP_FRAME_HEIGHT));

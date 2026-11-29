@@ -17,7 +17,15 @@ PASS (each stage) iff ALL of:
   (3) KF-VO combined (mean of per-flight values) mean AND median each within +-2 m of the reference VO's
 Stage A fail -> diagnose, no Stage B. Stage B fail -> the live loop reads the original JPEG by path instead.
 
+Stage C (end-to-end live loop; criteria fixed 2026-11-29 after Stage B, before any live run; the live loop reads the
+original JPEG -- Stage B's pre-registered consequence -- so the check-cpp standard applies). PASS iff ALL of:
+  (i)   the run's pair log CSV Files/stills_vo_live_uavvisloc_<f>.csv meets the Stage A criteria vs the Python VO
+  (ii)  valid raw matches identical to the committed replay run (<est>_kfvo)
+  (iii) C++ filtered (<est>_kfvo_lvo) within 1 m of the Python KF-VO on the same anchors (Python VO, causal rule)
+Predicted: exact (<= 1 mm), metrics equal to the replay run on av2 and 01 (no failed pair before the first ok one).
+
   python3 scripts/vo_port_check.py --stage A
+  python3 scripts/vo_port_check.py --stage C --flights av2
 """
 import argparse
 import csv
@@ -33,8 +41,47 @@ import stills_odometry_fusion as sof  # noqa: E402
 from fusion_tail_diag import FLIGHTS  # noqa: E402
 
 CSV = {"py": "stills_vo_uavvisloc_{f}.csv", "cpp": "stills_vo_cpp_uavvisloc_{f}.csv",
-       "cppvideo": "stills_vo_cppvideo_uavvisloc_{f}.csv"}
-STAGES = {"A": ("py", "cpp"), "B": ("cpp", "cppvideo")}
+       "cppvideo": "stills_vo_cppvideo_uavvisloc_{f}.csv", "live": "stills_vo_live_uavvisloc_{f}.csv"}
+STAGES = {"A": ("py", "cpp"), "B": ("cpp", "cppvideo"), "C": ("py", "live")}
+
+
+def stage_c(fl, calib, nm):
+    est, win = FLIGHTS[fl]
+    R, C = read_pairs(CSV["py"], fl), read_pairs(CSV["live"], fl)
+    assert R.keys() == C.keys(), f"{fl}: pair sets differ"
+    agree = np.mean([R[k][0] == C[k][0] for k in R])
+    both = [k for k in R if R[k][0] and C[k][0]]
+    med = float(np.median([np.hypot(R[k][1][0] - C[k][1][0], R[k][1][1] - C[k][1][1]) for k in both]))
+    ok_i = agree >= 0.97 and med <= 2.0
+    orig = sof.predict_steps
+    sof.predict_steps = lambda S, c, prior="speed": orig(S, c, prior=prior, causal_fallback=True)
+    try:
+        ctx = cfc.prep(fl, calib, est + "_kfvo_lvo", win)
+        py, _ = cfc.run_kf_vo(ctx, nm)
+    finally:
+        sof.predict_steps = orig
+    rows0 = next(csv.DictReader(open(sof.DATA / fl / f"{fl}.csv", newline="")))
+    lat0, lng0 = float(rows0["lat"]), float(rows0["lon"]); ml = sof.m_lng(lat0)
+
+    def tel(e):
+        return {int(r["Frame"]): r for r in csv.DictReader(open(
+            sof.CSV_DIR / f"video_telemetry_{e}_uavvisloc_uavvisloc_{fl}.csv", newline=""))}
+
+    def col(t, la, lo):
+        return np.array([[(float(t[int(v) - 1][lo]) - lng0) * ml, (float(t[int(v) - 1][la]) - lat0) * sof.M_LAT]
+                         for v in ctx["S"]["vid_num"]])
+    live, rep = tel(est + "_kfvo_lvo"), tel(est + "_kfvo")
+    valid = np.array([rep[int(v) - 1]["Measurement_Valid"] == "1" for v in ctx["S"]["vid_num"]])
+    raw_same = np.allclose(col(live, "Raw_Lat", "Raw_Lng")[valid], col(rep, "Raw_Lat", "Raw_Lng")[valid], atol=1e-9, rtol=0)
+    cpp = col(live, "Filtered_Lat", "Filtered_Lng")
+    dev = float(np.linalg.norm(cpp - py, axis=1).max())
+    ok = ok_i and raw_same and dev <= 1.0
+    print(f"=== {fl}: (i) pair log agree {100 * agree:.2f}% med|dd| {med:.3f} px -> {'PASS' if ok_i else 'FAIL'}; "
+          f"(ii) raw identical to replay run: {raw_same}; (iii) max dev C++ live vs Python {dev:.4f} m -> "
+          f"{'PASS' if dev <= 1.0 else 'FAIL'}   STAGE C {'PASS' if ok else 'FAIL'}")
+    print("               mean median     p90   A@20  A@50 A@100")
+    print(f"  {'live VO':10s} {cfc.fmt(cfc.score(ctx, cpp))}")
+    print(f"  {'replay':10s} {cfc.fmt(cfc.score(ctx, col(rep, 'Filtered_Lat', 'Filtered_Lng')))}")
 
 
 def read_pairs(name, fl):
@@ -70,6 +117,10 @@ def main():
     assert set(fls) <= set(FLIGHTS), "design flights only"
     ref, cand = STAGES[a.stage]
     calib, nm = json.load(open(sof.CALIB_PATH)), json.load(open(cfc.NOISE_PATH))
+    if a.stage == "C":
+        for fl in fls:
+            stage_c(fl, calib, nm)
+        return
     res, all_ok = {"ref": {}, "cand": {}}, True
     print(f"Stage {a.stage}: candidate {CSV[cand]} vs reference {CSV[ref]}")
     print("flight  pairs  ok_ref ok_cand  agree%  med|dd|px  p90|dd|  | KF-VO ref (mean med)  cand (mean med)  resets r/c")

@@ -97,7 +97,9 @@ VoCalibration VoCalibration::load(const std::string& calib_json, const std::stri
     if (ok.empty() || fail.empty()) throw std::runtime_error("VoCalibration: noise model lacks vo_ok/vo_fail");
     c.k_ok = static_cast<double>(ok["k"]);   c.s0_ok = static_cast<double>(ok["s0"]);
     c.k_fail = static_cast<double>(fail["k"]); c.s0_fail = static_cast<double>(fail["s0"]);
-    if (!(c.s0_ok > 0) || !(c.s0_fail > 0)) throw std::runtime_error("VoCalibration: bad noise model values");
+    c.sigma_a = static_cast<double>(fn["sigma_a"]);
+    if (!(c.s0_ok > 0) || !(c.s0_fail > 0) || !(c.sigma_a > 0))
+        throw std::runtime_error("VoCalibration: bad noise model values");
     return c;
 }
 
@@ -154,4 +156,45 @@ void VoPairCsvWriter::write(int from_num, int to_num, const VoPair& p)
 VoPairCsvWriter::~VoPairCsvWriter()
 {
     if (f_) std::fclose(f_);
+}
+
+namespace {
+cv::Size fullSizeOf(const LiveVoSource& s)
+{
+    if (s.track.empty()) throw std::runtime_error("LiveStillsVo: empty sensor track");
+    const cv::Mat first = cv::imread(s.image_dir + "/" + s.track.front().filename, cv::IMREAD_GRAYSCALE);
+    if (first.empty()) throw std::runtime_error("LiveStillsVo: cannot read " + s.track.front().filename);
+    return first.size();   // as the Python reference: one full decode of the first still
+}
+}  // namespace
+
+LiveStillsVo::LiveStillsVo(const LiveVoSource& src) : LiveStillsVo(src, fullSizeOf(src)) {}
+
+LiveStillsVo::LiveStillsVo(const LiveVoSource& src, cv::Size full)
+    : src_(src), model_(src.cal), log_(src.pair_log_csv, full.width, full.height), full_w_(full.width)
+{
+    for (size_t k = 0; k < src_.track.size(); ++k) row_of_frame_[src_.track[k].video_idx] = k;
+}
+
+bool LiveStillsVo::step(int frame_idx, VoStep& out)
+{
+    const auto it = row_of_frame_.find(frame_idx);
+    if (it == row_of_frame_.end())
+        throw std::runtime_error("LiveStillsVo: frame " + std::to_string(frame_idx) + " is not in the sensor track");
+    const size_t k = it->second;
+    VoFeatures cur = ex_.extract(stillsvo::readReducedJpeg(src_.image_dir + "/" + src_.track[k].filename), full_w_);
+    if (prev_row_ < 0) {
+        prev_ = std::move(cur);
+        prev_row_ = static_cast<long>(k);
+        return false;
+    }
+    if (static_cast<long>(k) != prev_row_ + 1)
+        throw std::runtime_error("LiveStillsVo: stills not consecutive (row " + std::to_string(prev_row_) + " -> " +
+                                 std::to_string(k) + ")");
+    last_pair_ = registerVoPair(prev_, cur);
+    log_.write(src_.track[prev_row_].num, src_.track[k].num, last_pair_);
+    out = model_.step(src_.track[prev_row_].s, src_.track[k].s, last_pair_, full_w_);
+    prev_ = std::move(cur);
+    prev_row_ = static_cast<long>(k);
+    return true;
 }

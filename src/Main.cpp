@@ -23,6 +23,7 @@
 #include "DatasetSamples.hpp"
 #include "SelfReferentialExperiment.hpp"
 #include <fstream>
+#include <memory>
 
 
 struct PathConfig
@@ -296,7 +297,8 @@ void runReferenceMatchingPipeline(
     int start_frame_idx_override = -1,
     bool use_particle_filter = false,
     const std::vector<double>* frame_headings_deg = nullptr,
-    int reference_crop_meters = kReferenceCropMeters)
+    int reference_crop_meters = kReferenceCropMeters,
+    const LiveVoSource* live_vo = nullptr)
 {
     // ------------------------------------------------------------------
     // Reference crop grid for ORB/SIFT/Hybrid
@@ -404,7 +406,8 @@ void runReferenceMatchingPipeline(
         use_particle_filter,
         /*max_frames_to_process=*/0,
         frame_headings_deg,
-        reference_crop_meters);
+        reference_crop_meters,
+        live_vo);
 }
 
 // Runs the full video-navigation pipeline for one Haifa sample: preprocessing
@@ -704,6 +707,27 @@ void runDatasetPipelineForSample(const DatasetSampleConfig& cfg,
                   << std::min(meta.width, meta.height) * video_frame_gsd << " m -> crop " << grid_geom.crop_meters
                   << " m, spacing " << grid_geom.spacing_meters << " m" << std::endl;
     }
+    // Live stills VO for KF-VO (2026-11-29, INVESTIGATION_LOG "Stills VO C++ Port"): built whenever the frozen dev
+    // calibration and noise model exist; processVideoNavigation decides (DRONENAV_VO / DRONENAV_LIVE_FILTER).
+    std::unique_ptr<LiveVoSource> live_vo;
+    {
+        const std::string calib = "CSV Files/stills_vo_calibration.json";
+        const std::string noise = "Images/causal_fusion/noise_model.json";
+        if (std::ifstream(calib).good() && std::ifstream(noise).good()) {
+            live_vo = std::make_unique<LiveVoSource>();
+            live_vo->track = loadStillSensorTrack(cfg.telemetry_csv, "CSV Files/agl_" + cfg.sample_name + ".csv");
+            live_vo->image_dir = cfg.image_dir;
+            live_vo->cal = VoCalibration::load(calib, noise);
+            live_vo->params.sigma_a = live_vo->cal.sigma_a;
+            live_vo->params.half_m = cfg.consensus_half_m;
+            live_vo->pair_log_csv = "CSV Files/stills_vo_live_" + cfg.sample_name + ".csv";
+            std::cout << "  Live stills VO available: " << live_vo->track.size() << " stills, consensus window "
+                      << (cfg.consensus_half_m >= 0 ? std::to_string(cfg.consensus_half_m) + " m"
+                                                    : std::string("+-10 stills")) << std::endl;
+        } else {
+            std::cout << "  Live stills VO unavailable (missing " << calib << " or " << noise << ")" << std::endl;
+        }
+    }
     runReferenceMatchingPipeline(
         cfg.video_path, cfg.location_name, cfg.sample_name,
         ref_map, center_lat, center_lng, ref_map.cols / 2, ref_map.rows / 2,
@@ -719,7 +743,8 @@ void runDatasetPipelineForSample(const DatasetSampleConfig& cfg,
         // measure a different, already-characterized code path instead.
         /*use_particle_filter=*/false,
         frame_headings_deg.empty() ? nullptr : &frame_headings_deg,
-        grid_geom.crop_meters);
+        grid_geom.crop_meters,
+        live_vo.get());
 }
 
 static void printUsage(const char *prog)
@@ -741,7 +766,8 @@ static void printActiveSwitches()
 {
     struct Switch { const char *name; const char *when_unset; };
     static const Switch kSwitches[] = {
-        {"DRONENAV_LIVE_FILTER",        "kfvo where CSV Files/vo_replay_<sample>.csv exists, else old Kalman"},
+        {"DRONENAV_LIVE_FILTER",        "kfvo where a VO source exists (live stills VO or replay), else old Kalman"},
+        {"DRONENAV_VO",                 "live stills VO for dataset samples, else CSV Files/vo_replay_<sample>.csv"},
         {"DRONENAV_RECENTRE",           "1 re-centring pass where supported (XFeat/ORB split_*)"},
         {"DRONENAV_NO_RECENTRE",        "re-centring on"},
         {"DRONENAV_NO_FOOTPRINT_CROPS", "footprint-matched crops below 225 m footprint"},

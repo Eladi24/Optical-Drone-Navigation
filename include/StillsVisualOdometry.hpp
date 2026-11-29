@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <deque>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "TelemetryImporter.hpp"   // StillSensors, loadStillSensorTrack
@@ -67,6 +68,7 @@ struct VoCalibration {
     double W[4][2] = {};                 // CSV Files/stills_vo_calibration.json "W"
     double k_ok = 0, s0_ok = 0;          // noise_model.json vo_ok
     double k_fail = 0, s0_fail = 0;      // noise_model.json vo_fail
+    double sigma_a = 0;                  // noise_model.json sigma_a (KF-VO anchor noise, m per axis)
     // Reads both JSON files (cv::FileStorage). Throws std::runtime_error if either is missing or malformed.
     static VoCalibration load(const std::string& calib_json, const std::string& noise_json);
 };
@@ -94,4 +96,35 @@ public:
     ~VoPairCsvWriter();
     VoPairCsvWriter(const VoPairCsvWriter&) = delete;
     VoPairCsvWriter& operator=(const VoPairCsvWriter&) = delete;
+};
+
+// Everything the frame loop needs to run the stills VO live for one flight (built by Main for dataset samples).
+struct LiveVoSource {
+    std::vector<StillRecord> track;   // flight CSV rows, file order
+    std::string image_dir;            // original stills (the live input: pre-registered Stage B rule, 2026-11-29)
+    VoCalibration cal;
+    VoReplayParams params;            // KF-VO constants (sigma_a from the noise model) + consensus window
+    std::string pair_log_csv;         // per-pair audit CSV, Python stills_vo schema
+};
+
+// Live stills VO: call step() once per processed still, in order. Returns false for the first still (no step yet);
+// otherwise fills `out` with the world step from the previous still. The previous still's features are held by value.
+// Throws if a frame is not in the track or the stills are not consecutive rows (a skipped still would silently
+// become one long "step" between non-neighbours).
+class LiveStillsVo {
+public:
+    explicit LiveStillsVo(const LiveVoSource& src);
+    bool step(int frame_idx, VoStep& out);
+    const VoPair& lastPair() const { return last_pair_; }
+private:
+    LiveStillsVo(const LiveVoSource& src, cv::Size full);
+    const LiveVoSource& src_;
+    std::unordered_map<int, size_t> row_of_frame_;
+    VoFeatureExtractor ex_;
+    VoStepModel model_;
+    VoPairCsvWriter log_;
+    VoFeatures prev_;
+    long prev_row_ = -1;
+    int full_w_ = 0;
+    VoPair last_pair_;
 };

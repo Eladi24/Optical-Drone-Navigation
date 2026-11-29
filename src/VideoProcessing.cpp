@@ -158,7 +158,8 @@ void processVideoNavigation(
     bool use_particle_filter,
     int max_frames_to_process,
     const std::vector<double> *frame_headings_deg,
-    int reference_crop_meters)
+    int reference_crop_meters,
+    const LiveVoSource *live_vo)
 {
     // =========================================================================
     // INITIALIZATION
@@ -366,12 +367,16 @@ void processVideoNavigation(
     // LIVE FILTER SELECTION (2026-11-26, INVESTIGATION_LOG "Causal Fusion Comparison")
     //
     // KF-VO (VoKalmanFilter: VO-driven position filter with a chi-square gate and consensus recovery) replaced the
-    // constant-velocity DroneKalmanFilter as the live filter wherever a VO replay file exists
-    // (CSV Files/vo_replay_<sample>.csv, scripts/causal_fusion_compare.py --export-replay). Outputs carry a "_kfvo"
-    // suffix. DRONENAV_LIVE_FILTER=kalman forces the old filter (byte-identical to before); =kfvo requires the file.
-    // Haifa / sims / optical flow have no replay file and keep DroneKalmanFilter.
+    // constant-velocity DroneKalmanFilter as the live filter wherever a VO source exists. Outputs carry "_kfvo".
+    // VO source (2026-11-29, INVESTIGATION_LOG "Stills VO C++ Port"):
+    //   live   -- the C++ stills VO (LiveStillsVo) from the original stills + AGL/attitude/compass, causally; outputs
+    //             add "_lvo". Default whenever Main supplies live_vo (dataset samples with the calibration files).
+    //   replay -- CSV Files/vo_replay_<sample>.csv (scripts/causal_fusion_compare.py --export-replay), as 2026-11-26.
+    // DRONENAV_VO=live|replay forces one (error if unavailable). DRONENAV_LIVE_FILTER=kalman forces the old filter
+    // (byte-identical to before); =kfvo requires a VO source. Haifa / sims / optical flow keep DroneKalmanFilter.
     // =========================================================================
     std::unique_ptr<VoKalmanFilter> kfvo;
+    std::unique_ptr<LiveStillsVo> live_vo_run;
     VoReplay vo_replay;
     double kfvo_lat0 = 0.0, kfvo_lng0 = 0.0, kfvo_mlng = 0.0;
     const double kfvo_mlat = 111320.0;
@@ -381,25 +386,45 @@ void processVideoNavigation(
         const std::string mode = lf ? lf : "";
         if (!mode.empty() && mode != "kalman" && mode != "kfvo")
             throw std::runtime_error("DRONENAV_LIVE_FILTER must be 'kalman' or 'kfvo', got '" + mode + "'");
+        const char* vs = std::getenv("DRONENAV_VO");
+        const std::string vo_mode = vs ? vs : "";
+        if (!vo_mode.empty() && vo_mode != "live" && vo_mode != "replay")
+            throw std::runtime_error("DRONENAV_VO must be 'live' or 'replay', got '" + vo_mode + "'");
         const std::string replay_path = "CSV Files/vo_replay_" + video_name + ".csv";
         const bool have_replay = std::ifstream(replay_path).good();
-        if (mode == "kfvo" && !have_replay)
-            throw std::runtime_error("DRONENAV_LIVE_FILTER=kfvo but " + replay_path + " does not exist");
-        if (mode != "kalman" && have_replay && !use_optical_flow && !use_particle_filter) {
-            vo_replay = VoReplay::load(replay_path);
-            kfvo = std::make_unique<VoKalmanFilter>(vo_replay.params);
+        if (vo_mode == "live" && !live_vo)
+            throw std::runtime_error("DRONENAV_VO=live but no live VO source for " + video_name);
+        if (vo_mode == "replay" && !have_replay)
+            throw std::runtime_error("DRONENAV_VO=replay but " + replay_path + " does not exist");
+        const bool filter_ok = mode != "kalman" && !use_optical_flow && !use_particle_filter;
+        const bool use_live = filter_ok && live_vo != nullptr && vo_mode != "replay";
+        const bool use_replay = filter_ok && !use_live && have_replay;
+        if (mode == "kfvo" && !use_live && !use_replay)
+            throw std::runtime_error("DRONENAV_LIVE_FILTER=kfvo but no VO source (live or " + replay_path + ")");
+        if (use_live || use_replay) {
+            if (use_live) {
+                live_vo_run = std::make_unique<LiveStillsVo>(*live_vo);
+                kfvo = std::make_unique<VoKalmanFilter>(live_vo->params);
+            } else {
+                vo_replay = VoReplay::load(replay_path);
+                kfvo = std::make_unique<VoKalmanFilter>(vo_replay.params);
+            }
             if (initial_position.first != 0.0 && initial_position.second != 0.0) {
                 kfvo_lat0 = initial_position.first;
                 kfvo_lng0 = initial_position.second;
                 kfvo_mlng = 111320.0 * std::cos(kfvo_lat0 * M_PI / 180.0);
                 kfvo->initialize(0.0, 0.0);
             }
-            algorithm_name += "_kfvo";
-            std::cout << "   Live filter: KF-VO (VO replay " << replay_path << ", " << vo_replay.steps.size()
-                      << " steps), output name " << algorithm_name << std::endl;
+            algorithm_name += use_live ? "_kfvo_lvo" : "_kfvo";
+            if (use_live)
+                std::cout << "   Live filter: KF-VO with LIVE stills VO (pair log " << live_vo->pair_log_csv
+                          << "), output name " << algorithm_name << std::endl;
+            else
+                std::cout << "   Live filter: KF-VO (VO replay " << replay_path << ", " << vo_replay.steps.size()
+                          << " steps), output name " << algorithm_name << std::endl;
         } else {
             std::cout << "   Live filter: constant-velocity Kalman"
-                      << (mode == "kalman" ? " (DRONENAV_LIVE_FILTER=kalman)" : " (no VO replay file)") << std::endl;
+                      << (mode == "kalman" ? " (DRONENAV_LIVE_FILTER=kalman)" : " (no VO source)") << std::endl;
         }
     }
 
@@ -733,8 +758,15 @@ void processVideoNavigation(
                 kfvo_mlng = 111320.0 * std::cos(kfvo_lat0 * M_PI / 180.0);
                 kfvo->initialize(0.0, 0.0);
             }
-            const auto it = vo_replay.steps.find(frame_idx);
-            const VoStep* step = kfvo_started && it != vo_replay.steps.end() ? &it->second : nullptr;
+            VoStep live_step;
+            const VoStep* step = nullptr;
+            if (live_vo_run) {
+                // Always advance the live VO (it needs every still's features), even on the first processed frame.
+                if (live_vo_run->step(frame_idx, live_step) && kfvo_started) step = &live_step;
+            } else {
+                const auto it = vo_replay.steps.find(frame_idx);
+                if (kfvo_started && it != vo_replay.steps.end()) step = &it->second;
+            }
             kfvo_started = true;
             const VoKalmanFilter::Result r = kfvo->advance(
                 step, estimate.measurement_valid,
