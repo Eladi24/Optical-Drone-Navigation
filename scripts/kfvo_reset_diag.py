@@ -13,6 +13,14 @@ distinguishes good resets from bad ones. It changes nothing; it reports per rese
   plateau     stills until the filter is next within R of GT, and the mean error over them (the cost of the reset)
 
   python3 scripts/kfvo_reset_diag.py [--flights 01,08]
+
+HELD-OUT TEST of variant P (--held-out-test; PRE-REGISTERED 2026-11-29 in INVESTIGATION_LOG "KF-VO Wrong-Reset Lock-In",
+committed before it was ever run). The 7th held-out look. Fixed inputs: anchors 02/05/11 split_vlad_xfeat, 06
+split_vlad_xfeat_fp; stills VO + frozen dev calibration (prior steplen); frozen noise_model.json; window +-10 stills.
+Base = variant "base" (= causal_fusion_compare.run_kf_vo), candidate = variant "P"; nothing else differs.
+PASS iff combined mean(P) < combined mean(base) AND combined median(P) <= combined median(base) + 1.0 m (combined = mean of
+per-flight values). Pass -> port P to C++ VoKalmanFilter (user decision on default); fail -> no further held-out look.
+Predicted: |delta mean| <= 5 m; flights without resets identical; 06 most likely to move.
 """
 import argparse
 import json
@@ -24,7 +32,11 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).parent))
 import causal_fusion_compare as cfc  # noqa: E402
 import stills_odometry_fusion as sof  # noqa: E402
-from fusion_tail_diag import FLIGHTS  # noqa: E402
+from fusion_tail_diag import FLIGHTS, HELD_OUT  # noqa: E402
+
+# Pre-registered held-out inputs (2026-11-29): the same anchor CSVs as the loclin and decoy-guard held-out looks.
+HELD_OUT_TEST = {"02": ("split_vlad_xfeat", {"half": 10}), "05": ("split_vlad_xfeat", {"half": 10}),
+                 "06": ("split_vlad_xfeat_fp", {"half": 10}), "11": ("split_vlad_xfeat", {"half": 10})}
 
 R = sof.R_AGREE
 
@@ -127,10 +139,36 @@ def main():
     ap.add_argument("--flights", default=",".join(FLIGHTS))
     ap.add_argument("--json", default=None, help="write per-reset rows here")
     ap.add_argument("--variants", default=None, help="comma list of base,P,C,PC: print the score table only")
+    ap.add_argument("--held-out-test", action="store_true", help="the pre-registered held-out test of variant P (once)")
     ap.add_argument("--calibration", default=None, help="variant: report covariance calibration (NEES, coverage)")
     a = ap.parse_args()
     calib, nm = json.load(open(sof.CALIB_PATH)), json.load(open(cfc.NOISE_PATH))
     allrows = {}
+    if a.held_out_test:
+        assert set(HELD_OUT_TEST) == set(HELD_OUT)
+        res = {v: {} for v in ("base", "P")}
+        hdr = "               mean median     p90   A@20  A@50 A@100  resets"
+        for fl, (est, win) in HELD_OUT_TEST.items():
+            ctx = cfc.prep(fl, calib, est, win)
+            print(f"\n=== held-out {fl} ({est}, n={ctx['n']})\n{hdr}")
+            outs = {}
+            for v in ("base", "P"):
+                o, err, rs = run(ctx, nm, v)
+                outs[v] = o
+                res[v][fl] = sof.stats(err)
+                print(f"  {v:10s}{cfc.fmt(res[v][fl])}  {len(rs):4d}", flush=True)
+            print(f"  identical base vs P: {np.array_equal(outs['base'], outs['P'])};  OFFLINE fused "
+                  f"{cfc.fmt(cfc.score(ctx, cfc.run_offline(ctx)[1]))}")
+        comb = {v: {m: float(np.mean([res[v][f][m] for f in res[v]])) for m in res[v]["02"]} for v in res}
+        print(f"\n=== HELD-OUT COMBINED (mean of per-flight values)\n{hdr}")
+        for v in res:
+            print(f"  {v:10s}{cfc.fmt(comb[v])}")
+        c1 = comb["P"]["mean"] < comb["base"]["mean"]
+        c2 = comb["P"]["median"] <= comb["base"]["median"] + 1.0
+        print(f"\n(1) mean {comb['P']['mean']:.3f} < {comb['base']['mean']:.3f}: {c1}   "
+              f"(2) median {comb['P']['median']:.3f} <= {comb['base']['median'] + 1.0:.3f}: {c2}   "
+              f"VERDICT: {'PASS' if c1 and c2 else 'FAIL'}")
+        return
     if a.calibration:
         # e = x - GT. A consistent filter gives NEES = e'P^-1 e ~ chi2(2): 95% <= 5.99, mean 2. GT here is the GPS still
         # position, and the anchors' own world offset (camera pointing, ~sigma_a) is not in P's state model, so also
