@@ -83,7 +83,7 @@ def prep(fl, calib, est=None, win=None):
 
 
 def score(ctx, out):
-    return sof.stats(np.linalg.norm(out - ctx["G"], axis=1))
+    return sof.stats(sof.scored(ctx["S"], np.linalg.norm(out - ctx["G"], axis=1)))
 
 
 # ------------------------------------------------------------------ consensus (causal truncation)

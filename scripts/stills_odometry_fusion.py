@@ -70,6 +70,23 @@ HELD_OUT = ["02", "05", "11"]   # 06 -> design since 2026-11-29 (fusion_tail_dia
 M_LAT = 111320.0
 
 MIN_VO_INLIERS = 30
+# Ground-truth spans that are NOT scored (dataset label defects), by 0-based VIDEO frame, inclusive (2026-11-29, user
+# decision). 06: timestamp inversion at row 93, then GPS labels run 6 stills behind the images until the 377 m catch-up
+# step at frame 184 (INVESTIGATION_LOG "flight 06's wrong-consensus tail is a GROUND-TRUTH LABELLING DEFECT").
+# load_flight exposes the mask as S["gt_ok"]; scoring uses scored().
+GT_EXCLUDE = {"06": [(92, 183)]}
+
+
+def scored(S, err, idx=None):
+    """Errors of the stills whose ground truth is trusted (GT_EXCLUDE removed). `err` is one value per still, or per
+    still index in `idx` (e.g. anchor stills). A length mismatch is an error, never a silent no-op."""
+    err = np.asarray(err)
+    ok = S["gt_ok"] if idx is None else S["gt_ok"][np.asarray(idx)]
+    if len(err) != len(ok):
+        raise ValueError(f"scored(): {len(err)} errors vs {len(ok)} stills")
+    return err[ok]
+
+
 # Which stills-VO CSV load_flight reads (2026-11-29): the Python VO by default; scripts/vo_port_check.py points it at the
 # C++ outputs (stills_vo_cpp_ / stills_vo_cppvideo_) for the port acceptance check.
 VO_CSV = "stills_vo_uavvisloc_{f}.csv"
@@ -102,6 +119,10 @@ def load_flight(flight, estimator):
     # number - 1), not `num` -- they differ on flight 08 (num jumps 220 -> 261).
     vid_to_idx = {int(r["filename"].rsplit("_", 1)[1].split(".")[0]) - 1: i for i, r in enumerate(rows)}
     S["vid_num"] = [r["filename"].rsplit("_", 1)[1].split(".")[0] for r in rows]
+    vid = np.array([int(v) - 1 for v in S["vid_num"]])
+    S["gt_ok"] = np.ones(n, bool)
+    for a, b in GT_EXCLUDE.get(flight, []):
+        S["gt_ok"] &= ~((vid >= a) & (vid <= b))
 
     agl_path = CSV_DIR / f"agl_uavvisloc_{flight}.csv"
     if agl_path.exists():
@@ -374,7 +395,8 @@ def run_flight(flight, estimator, calib, oracle=False, plot=True, min_inliers=0,
            "vo_ok_frac": float(ok.mean()),
            "vo_step_err_median": float(np.median(step_err[ok])) if ok.any() else float("nan"),
            "anchors_within_150m_frac": float(np.mean(raw_err <= R_AGREE)),
-           "raw": stats(raw_err), "loess": stats(loess_err), "consensus": stats(cons_err),
+           "raw": stats(scored(S, raw_err, a_idx)), "loess": stats(scored(S, loess_err, a_idx)),
+           "consensus": stats(scored(S, cons_err, np.where(cov)[0])),
            "consensus_coverage": float(cov.mean())}
     print(f"\n=== flight {flight} ({estimator}) stills={len(G)}  altitude: {S['alt_source']}  "
           f"[min_inliers {min_inliers}: {keep.sum()}/{keep.size} anchors kept, r_agree {r_agree:.0f} m, "
@@ -391,7 +413,7 @@ def run_flight(flight, estimator, calib, oracle=False, plot=True, min_inliers=0,
         good = raw_err <= R_AGREE
         est_o = local_consensus(p, a_idx[good], ax[good], ay[good], r_agree=r_agree, min_support=1)
         cov_o = ~np.isnan(est_o[:, 0])
-        res["oracle"] = stats(np.linalg.norm(est_o[cov_o] - G[cov_o], axis=1))
+        res["oracle"] = stats(scored(S, np.linalg.norm(est_o[cov_o] - G[cov_o], axis=1), np.where(cov_o)[0]))
         print(fmt("ORACLE anchor selection", res["oracle"], f"  (coverage {cov_o.mean():.0%})"))
 
     if plot:
