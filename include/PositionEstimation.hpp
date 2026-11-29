@@ -35,6 +35,14 @@ struct PositionEstimate {
     // set it explicitly preserves today's behavior unchanged.
     bool measurement_valid = true;
 
+    // Per-match evidence for an anchor-side failure signal (2026-11-29, INVESTIGATION_LOG "Anchor-Side Signal";
+    // telemetry only, filled by SplitPipelineEstimator). runner_up_*: the strongest verified candidate whose
+    // homography-projected position lies > 150 m from the winner's (0 / -1 = none). h_*: the winning homography's linear
+    // part (drone view -> crop px): scale sqrt|det|, rotation (deg), singular-value ratio (>= 1); h_scale 0 = not computed.
+    int    runner_up_inliers = 0;
+    double runner_up_dist_m  = -1.0;
+    double h_scale = 0.0, h_rot_deg = 0.0, h_aniso = 0.0;
+
     PositionEstimate() : position({0.0, 0.0}), confidence(0.0), best_match_idx(-1) {}
     PositionEstimate(std::pair<double, double> pos, double conf, int idx = -1, bool valid = true)
         : position(pos), confidence(conf), best_match_idx(idx), measurement_valid(valid) {}

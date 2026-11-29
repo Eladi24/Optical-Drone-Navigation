@@ -483,7 +483,8 @@ void processVideoNavigation(
                    << "Filtered_Lat,Filtered_Lng,Match_Confidence,Innovation_M,"
                    << "Outlier_Rejected,Best_Match_Idx,Algorithm,"
                    << "Inliers,Measurement_Valid,Correct_Candidate_Rank,"
-                   << "Top1_Min_Dist_M,Top5_Min_Dist_M,Top10_Min_Dist_M\n";
+                   << "Top1_Min_Dist_M,Top5_Min_Dist_M,Top10_Min_Dist_M,"
+                   << "RunnerUp_Inliers,RunnerUp_Dist_M,H_Scale,H_Rot_Deg,H_Aniso\n";
 
     // =========================================================================
     // TRAJECTORY STORAGE
@@ -896,7 +897,13 @@ void processVideoNavigation(
             << (correct_candidate_rank == -2 ? "" : std::to_string(correct_candidate_rank)) << ","
             << fmt_dist_or_blank(top1_min_dist)  << ","
             << fmt_dist_or_blank(top5_min_dist)  << ","
-            << fmt_dist_or_blank(top10_min_dist) << "\n";
+            << fmt_dist_or_blank(top10_min_dist) << ","
+            // Anchor-side evidence (2026-11-29; blank when the estimator does not compute it)
+            << estimate.runner_up_inliers << ","
+            << (estimate.runner_up_dist_m < 0 ? std::string() : std::to_string(estimate.runner_up_dist_m)) << ","
+            << (estimate.h_scale > 0 ? std::to_string(estimate.h_scale) : std::string()) << ","
+            << (estimate.h_scale > 0 ? std::to_string(estimate.h_rot_deg) : std::string()) << ","
+            << (estimate.h_scale > 0 ? std::to_string(estimate.h_aniso) : std::string()) << "\n";
         // Flushed every frame (not just at loop exit) so a run that's killed
         // partway through -- e.g. for a quick "run ~1 min, inspect partial
         // results" iteration check -- doesn't lose buffered-but-unwritten

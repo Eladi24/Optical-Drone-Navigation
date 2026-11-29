@@ -167,10 +167,29 @@ PositionEstimate SplitPipelineEstimator::estimatePosition(
     // `matched_crop` = the crop the homography maps into: the grid crop itself, or its re-centred
     // replacement. Candidate coordinates stay the GRID crop's, so recall@k keeps its meaning.
     const ReferenceCrop* best_crop = nullptr;
+    // Frame centre through a candidate's homography -> lat/lng (the crop centre when the projection leaves the crop
+    // by > 0.75 crop) -- the winner's position below uses exactly this.
+    const double crop_m_lim = reference_crop_meters_ > 0 ? reference_crop_meters_ : kReferenceCropMeters;
+    auto project = [&](const cv::Mat& H, const ReferenceCrop& crop) {
+        std::pair<double, double> pos = crop.coordinates;
+        if (mpp_ <= 0.0) return pos;
+        std::vector<cv::Point2f> src{cv::Point2f(drone_view.cols / 2.0f, drone_view.rows / 2.0f)}, dst;
+        cv::perspectiveTransform(src, dst, H);
+        const double ox = std::abs(dst[0].x - crop.image.cols / 2.0) * mpp_;
+        const double oy = std::abs(dst[0].y - crop.image.rows / 2.0) * mpp_;
+        if (ox <= crop_m_lim * 0.75 && oy <= crop_m_lim * 0.75)
+            pos = CoordinateUtils::pixelToLatLng(static_cast<int>(dst[0].x), static_cast<int>(dst[0].y),
+                                                 crop.coordinates.first, crop.coordinates.second,
+                                                 crop.image.cols / 2, crop.image.rows / 2,
+                                                 mpp_, meters_per_degree_lat_, meters_per_degree_lng_);
+        return pos;
+    };
+    std::vector<std::pair<std::pair<double, double>, int>> projected;   // (position, inliers) per verified candidate
     auto consider = [&](int idx, const MatchResult& m, const ReferenceCrop& matched_crop) {
         if (idx < 0 || m.homography.empty() || m.inliers == 0) return;
         surviving_candidates.push_back({reference_crops[idx].coordinates,
                                          static_cast<double>(m.inliers)});
+        projected.push_back({project(m.homography, matched_crop), m.inliers});
         if (m.inliers > best_inliers) {
             best_inliers = m.inliers;
             best_idx     = idx;
@@ -294,5 +313,27 @@ PositionEstimate SplitPipelineEstimator::estimatePosition(
     PositionEstimate result(refined_position, confidence, best_idx);
     result.candidates = std::move(surviving_candidates);
     result.inliers     = best_inliers;
+
+    // Anchor-side evidence (telemetry only; nothing above depends on it). Runner-up = strongest candidate projected
+    // > 150 m (the recall@k "correct" radius) from the winner: a look-alike elsewhere.
+    for (const auto& [pos, inl] : projected) {
+        const double dn = (pos.first - refined_position.first) * meters_per_degree_lat_;
+        const double de = (pos.second - refined_position.second) * meters_per_degree_lng_;
+        const double d = std::hypot(dn, de);
+        if (d > 150.0 && inl > result.runner_up_inliers) {
+            result.runner_up_inliers = inl;
+            result.runner_up_dist_m = d;
+        }
+    }
+    if (!best_H.empty() && std::abs(best_H.at<double>(2, 2)) > 1e-12) {
+        const double w = best_H.at<double>(2, 2);
+        const cv::Matx22d A(best_H.at<double>(0, 0) / w, best_H.at<double>(0, 1) / w,
+                            best_H.at<double>(1, 0) / w, best_H.at<double>(1, 1) / w);
+        cv::Mat sv;
+        cv::SVD::compute(cv::Mat(A), sv, cv::SVD::NO_UV);
+        result.h_scale = std::sqrt(std::abs(A(0, 0) * A(1, 1) - A(0, 1) * A(1, 0)));
+        result.h_rot_deg = std::atan2(A(1, 0) - A(0, 1), A(0, 0) + A(1, 1)) * 180.0 / M_PI;
+        result.h_aniso = sv.at<double>(1) > 1e-12 ? sv.at<double>(0) / sv.at<double>(1) : 0.0;
+    }
     return result;
 }
