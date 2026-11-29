@@ -42,6 +42,11 @@ struct TelemetryImportResult {
     bool   success;
     int    frame_count;
     double mean_altitude_m;   // mean of the height column; <=0 if unavailable
+    // Ground-truth integrity (2026-11-29): flight 06's label file has a timestamp inversion (row 93: 11:06 -> 10:29,
+    // then repeated positions) after which ~80 stills' GPS labels are 6 stills behind the images, scoring correct
+    // estimates ~360 m wrong. Counted here and warned about loudly; nothing is changed or dropped.
+    int timestamp_inversions = 0;   // rows whose timestamp is earlier than the previous row's
+    int repeated_positions   = 0;   // rows with lat/lon identical to the previous row (normal on AerialVL: GPS < 2 Hz)
 };
 
 TelemetryImportResult importUavVisLocTelemetry(const std::string& csv_path,

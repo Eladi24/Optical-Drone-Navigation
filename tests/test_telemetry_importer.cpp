@@ -3,6 +3,8 @@
 //    `num`; on flight 08 `num` jumps 220 -> 261 while the files don't, which put 79% of the
 //    flight against ground truth ~4 km away.
 //  - GT precision (2026-11-16): lat/lng were written with 6 significant digits (15-26 m error).
+//  - GT integrity (2026-11-29): flight 06's label file has a timestamp inversion after which ~80 GPS labels are 6
+//    stills behind the images; it was imported silently and scored correct estimates ~360 m wrong.
 #include "TelemetryImporter.hpp"
 #include "test_helpers.hpp"
 #include <gtest/gtest.h>
@@ -135,4 +137,24 @@ TEST(TelemetryImporter, SatelliteBoundsLookupByMapName)
     EXPECT_DOUBLE_EQ(b.rb_lat, 32.290290);
     EXPECT_DOUBLE_EQ(b.rb_lon, 119.900052);
     EXPECT_FALSE(readUavVisLocSatelliteBounds("coords.csv", "satellite99.tif").success);
+}
+
+TEST(TelemetryImporter, TimestampInversionsAndRepeatedPositionsAreCounted)
+{
+    testutil::ScopedTempCwd tmp;
+    // Shape of flight 06 rows 92-95: time jumps back 37 min, then the position repeats.
+    writeFile("flight.csv",
+              "num,filename,date,lat,lon,height,Omega,Kappa,Phi1,Phi2\n"
+              "92,06_0092.JPG,2022-10-09T11:06:04,32.34815433,109.6443893,300,0,0,10,10\n"
+              "93,06_0093.JPG,2022-10-09T10:29:11,32.33920473,109.6614176,300,0,0,10,10\n"
+              "94,06_0094.JPG,2022-10-09T10:29:12,32.33920473,109.6614176,300,0,0,10,10\n"
+              "95,06_0095.JPG,2022-10-09T10:29:14,32.33930000,109.6614500,300,0,0,10,10\n");
+    const TelemetryImportResult r = importUavVisLocTelemetry("flight.csv", "t06");
+    ASSERT_TRUE(r.success);
+    EXPECT_EQ(r.timestamp_inversions, 1);
+    EXPECT_EQ(r.repeated_positions, 1);
+    writeFile("clean.csv", kFlightCsv);
+    const TelemetryImportResult c = importUavVisLocTelemetry("clean.csv", "t08");
+    EXPECT_EQ(c.timestamp_inversions, 0);
+    EXPECT_EQ(c.repeated_positions, 0);
 }

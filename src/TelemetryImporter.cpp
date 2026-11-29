@@ -105,6 +105,22 @@ TelemetryImportResult importUavVisLocTelemetry(const std::string& csv_path,
         return {false, 0, -1.0};
     }
 
+    // Ground-truth integrity check (see TelemetryImportResult). On the raw parsed values, before rebasing.
+    int inversions = 0, repeats = 0;
+    std::string inversion_rows;
+    for (size_t i = 1; i < rows.size(); ++i) {
+        if (rows[i].time_sec >= 0 && rows[i - 1].time_sec >= 0 && rows[i].time_sec < rows[i - 1].time_sec) {
+            ++inversions;
+            if (inversions <= 5) inversion_rows += (inversion_rows.empty() ? "" : ", ") + rows[i].filename;
+        }
+        if (rows[i].lat == rows[i - 1].lat && rows[i].lon == rows[i - 1].lon) ++repeats;
+    }
+    if (inversions > 0)
+        std::cerr << "\n!!! GROUND-TRUTH INTEGRITY WARNING (" << csv_path << "): " << inversions
+                  << " timestamp inversion(s) at " << inversion_rows << ". The GPS labels may be misaligned with the"
+                  << " images after this point (flight 06: 80 stills 6 behind). Verify before trusting scores.\n"
+                  << std::endl;
+
     double t0 = rows.front().time_sec;
     double altitude_sum = 0.0;
     for (auto& r : rows) {
@@ -139,7 +155,10 @@ TelemetryImportResult importUavVisLocTelemetry(const std::string& csv_path,
               << gt_path << " and " << telem_path
               << " (mean altitude " << mean_altitude_m << " m)" << std::endl;
 
-    return {true, static_cast<int>(rows.size()), mean_altitude_m};
+    TelemetryImportResult result{true, static_cast<int>(rows.size()), mean_altitude_m};
+    result.timestamp_inversions = inversions;
+    result.repeated_positions = repeats;
+    return result;
 }
 
 std::vector<double> loadTelemetryFrameTimes(const std::string& sample_name) {
