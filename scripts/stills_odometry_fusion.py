@@ -66,7 +66,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 DEV = ["01", "03"]
 VAL = ["04", "08", "10"]
-HELD_OUT = ["02", "05", "06", "11"]
+HELD_OUT = ["02", "05", "11"]   # 06 -> design since 2026-11-29 (fusion_tail_diag.HELD_OUT)
 M_LAT = 111320.0
 
 MIN_VO_INLIERS = 30

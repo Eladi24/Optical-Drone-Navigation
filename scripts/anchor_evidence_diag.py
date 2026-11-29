@@ -26,12 +26,14 @@ import stills_odometry_fusion as sof  # noqa: E402
 from fusion_tail_diag import FLIGHTS, HELD_OUT  # noqa: E402
 from kfvo_uncertainty_diag import auroc  # noqa: E402
 
+# Design flights with anchor-evidence runs: the design set + 06 (moved from held-out 2026-11-29; footprint crops apply).
+DESIGN = dict(FLIGHTS, **{"06": ("split_vlad_xfeat_fp_rc", {"half": 10})})
 FEATURES = ("inliers", "ru_ratio", "aniso", "abs_rot", "dscale")
 SIGN = {"inliers": -1}   # low inliers = suspicious; every other feature: high = suspicious
 
 
 def load(fl):
-    est = FLIGHTS[fl][0] + "_kfvo_lvo"
+    est = DESIGN[fl][0] + "_kfvo_lvo"
     tel = list(csv.DictReader(open(sof.CSV_DIR / f"video_telemetry_{est}_uavvisloc_uavvisloc_{fl}.csv", newline="")))
     if "H_Scale" not in tel[0]:
         raise SystemExit(f"{fl}: telemetry has no anchor-evidence columns (rerun Main at >= 229c35d)")

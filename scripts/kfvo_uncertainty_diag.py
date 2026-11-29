@@ -148,7 +148,7 @@ def main():
     a = ap.parse_args()
     calib, nm = json.load(open(sof.CALIB_PATH)), json.load(open(cfc.NOISE_PATH))
     if a.held_out_test:
-        assert set(HELD_OUT_TEST) == set(HELD_OUT)
+        assert set(HELD_OUT_TEST) == set(HELD_OUT) | {"06"}   # the held-out set when this one-shot test ran
         sa = nm["sigma_a"]
         allv = {"err": [], "sp": []}
         print("flight     n  UNCERTAIN%  TRACK cov%  TRACK>100m%  recall>100%  prec>100%   bad>100%")

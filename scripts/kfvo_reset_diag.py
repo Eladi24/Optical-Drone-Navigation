@@ -145,7 +145,7 @@ def main():
     calib, nm = json.load(open(sof.CALIB_PATH)), json.load(open(cfc.NOISE_PATH))
     allrows = {}
     if a.held_out_test:
-        assert set(HELD_OUT_TEST) == set(HELD_OUT)
+        assert set(HELD_OUT_TEST) == set(HELD_OUT) | {"06"}   # the held-out set when this one-shot test ran
         res = {v: {} for v in ("base", "P")}
         hdr = "               mean median     p90   A@20  A@50 A@100  resets"
         for fl, (est, win) in HELD_OUT_TEST.items():

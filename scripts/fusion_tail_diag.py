@@ -34,7 +34,9 @@ from batch_trajectory_fusion import batch_fuse  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 OUT = REPO / "Images" / "fusion_tail_diag"
-HELD_OUT = {"02", "05", "06", "11"}
+# 06 moved from held-out to design on 2026-11-29 (user decision, INVESTIGATION_LOG "Anchor-Side Signal"): the only
+# flight containing the confidently-wrong-anchor mode, already examined for that tail after 8 held-out looks.
+HELD_OUT = {"02", "05", "11"}
 # flight -> (telemetry estimator = current-best anchors on disk, window kwargs)
 FLIGHTS = {
     "01": ("split_vlad_xfeat_rc", {"half": 10}),
