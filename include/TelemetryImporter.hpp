@@ -70,3 +70,21 @@ struct SatelliteBounds {
 
 SatelliteBounds readUavVisLocSatelliteBounds(const std::string& coords_csv_path,
                                              const std::string& map_name);
+
+// Per-still sensor record for the C++ stills VO (StillsVisualOdometry.hpp, 2026-11-29). Non-GNSS only.
+struct StillSensors {
+    double agl_m = 0;        // altitude above ground (AGL file, else telemetry height -- as stills_odometry_fusion.load_flight)
+    double omega_rad = 0;    // attitude (pitch)
+    double kappa_rad = 0;    // attitude (roll)
+    double heading_rad = 0;  // compass Phi1
+};
+struct StillRecord {
+    int num = 0;             // the CSV's `num` (VO CSV From_Num/To_Num key)
+    std::string filename;
+    int video_idx = -1;      // 0-based video index = filename number - 1 (never num - 1: flight 08)
+    StillSensors s;
+};
+// Rows of a UAV-VisLoc-format flight CSV (num,filename,date,lat,lon,height,Omega,Kappa,Phi1,Phi2; AerialVL samples use
+// the same format) in file order. lat/lon are NOT read. AGL from `agl_csv` (Num,Height,Terrain,AGL) when that file
+// exists, else `height`. Throws std::runtime_error on a missing/malformed flight CSV or an AGL file lacking a still.
+std::vector<StillRecord> loadStillSensorTrack(const std::string& flight_csv, const std::string& agl_csv);

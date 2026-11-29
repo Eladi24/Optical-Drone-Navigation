@@ -70,6 +70,9 @@ HELD_OUT = ["02", "05", "06", "11"]
 M_LAT = 111320.0
 
 MIN_VO_INLIERS = 30
+# Which stills-VO CSV load_flight reads (2026-11-29): the Python VO by default; scripts/vo_port_check.py points it at the
+# C++ outputs (stills_vo_cpp_ / stills_vo_cppvideo_) for the port acceptance check.
+VO_CSV = "stills_vo_uavvisloc_{f}.csv"
 HALF_WIN = 40          # stills either side
 MIN_SUPPORT = 3        # agreeing anchors needed
 R_AGREE = 150.0        # half a reference crop -- the same radius recall@k calls "correct"
@@ -111,7 +114,7 @@ def load_flight(flight, estimator):
 
     vo_ok = np.zeros(n - 1, bool)
     vo_d = np.zeros((n - 1, 2))
-    with open(CSV_DIR / f"stills_vo_uavvisloc_{flight}.csv", newline="") as f:
+    with open(CSV_DIR / VO_CSV.format(f=flight), newline="") as f:
         for r in csv.DictReader(f):
             if r["From_Num"].startswith("#"):
                 S["width_px"] = float(r["To_Num"])
@@ -183,7 +186,7 @@ def fit_calibration(flights, estimator):
             "implied_hfov_deg": hfov}
 
 
-def predict_steps(S, calib, prior="speed"):
+def predict_steps(S, calib, prior="speed", causal_fallback=False):
     """Failed VO pairs get a weak prior along the compass heading. prior="speed" (the original):
     recent median speed * dt. prior="steplen" (2026-11-22): recent median step LENGTH, ignoring dt.
     The speed prior explodes on capture pauses: flight 08 step 213 has dt = 568 s and became a
@@ -195,6 +198,10 @@ def predict_steps(S, calib, prior="speed"):
     step_len = np.linalg.norm(body, axis=1)
     rate = step_len if prior == "steplen" else step_len / np.maximum(dt, 1e-3)
     fallback = float(np.median(rate[ok])) if ok.any() else (80.0 if prior == "steplen" else 20.0)
+    if causal_fallback:
+        # 2026-11-29 (C++ VO port): the whole-flight median above uses FUTURE pairs for failed pairs before the first ok
+        # one (08: the first 115). The C++ live VO cannot, and uses a zero step there; this option mirrors it.
+        fallback = 0.0
     recent, last = np.empty(len(body)), []
     for i in range(len(body)):
         if ok[i]:

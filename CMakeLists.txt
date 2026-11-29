@@ -85,6 +85,7 @@ add_library(DroneNavigation
     src/MapUtils.cpp
     src/KalmanFilter.cpp
     src/VoKalmanFilter.cpp
+    src/StillsVisualOdometry.cpp
     src/ParticleFilter.cpp
     
     # Video processing
@@ -116,6 +117,10 @@ endif()
 add_executable(Main src/Main.cpp)
 target_link_libraries(Main ${OpenCV_LIBS} ${CURL_LIBRARIES} DroneNavigation)
 
+# ----- Stills visual odometry over a whole flight (C++ port check, 2026-11-29; see src/StillsVoMain.cpp) -----
+add_executable(StillsVO src/StillsVoMain.cpp)
+target_link_libraries(StillsVO ${OpenCV_LIBS} DroneNavigation)
+
 # ----- Ground-truth annotation tool -----
 # Interactive tool for manually geo-referencing landmark frames in the Haifa
 # videos, used to build a small evaluation set (no telemetry/GPS exists to
@@ -130,7 +135,7 @@ target_link_libraries(GroundTruth ${OpenCV_LIBS} ${CURL_LIBRARIES} DroneNavigati
 # hypothetical) by checking libonnxruntime.so.1.28.0 is not installed anywhere
 # under the usual system library paths.
 if(DRONENAV_ENABLE_ONNX)
-    set_target_properties(Main GroundTruth PROPERTIES
+    set_target_properties(Main GroundTruth StillsVO PROPERTIES
         BUILD_RPATH ${onnxruntime_dist_SOURCE_DIR}/lib)
 endif()
 

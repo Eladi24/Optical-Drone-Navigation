@@ -10,6 +10,9 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <vector>
+#include <cmath>
+#include <stdexcept>
+#include <unordered_map>
 
 namespace {
 
@@ -203,4 +206,53 @@ SatelliteBounds readUavVisLocSatelliteBounds(const std::string& coords_csv_path,
         return {true, std::stod(f[1]), std::stod(f[2]), std::stod(f[3]), std::stod(f[4])};
     }
     return {false, 0, 0, 0, 0};
+}
+
+std::vector<StillRecord> loadStillSensorTrack(const std::string& flight_csv, const std::string& agl_csv) {
+    std::ifstream in(flight_csv);
+    if (!in.is_open()) throw std::runtime_error("loadStillSensorTrack: cannot open " + flight_csv);
+    std::unordered_map<int, double> agl;
+    bool have_agl = false;
+    {
+        std::ifstream a(agl_csv);
+        if (a.is_open()) {
+            have_agl = true;
+            std::string line;
+            std::getline(a, line);   // Num,Height,Terrain,AGL
+            while (std::getline(a, line)) {
+                if (line.empty()) continue;
+                const std::vector<std::string> f = splitCsvLine(line);
+                if (f.size() < 4) throw std::runtime_error("loadStillSensorTrack: bad AGL row '" + line + "'");
+                agl[std::stoi(f[0])] = std::stod(f[3]);
+            }
+        }
+    }
+    const double deg = M_PI / 180.0;
+    std::vector<StillRecord> out;
+    std::string line;
+    std::getline(in, line);   // header
+    while (std::getline(in, line)) {
+        if (line.empty()) continue;
+        const std::vector<std::string> f = splitCsvLine(line);
+        if (f.size() < 9) throw std::runtime_error("loadStillSensorTrack: bad row '" + line + "'");
+        StillRecord r;
+        r.num = std::stoi(f[0]);
+        r.filename = f[1];
+        r.video_idx = videoIndexFromFilename(r.filename);
+        if (r.video_idx < 0) throw std::runtime_error("loadStillSensorTrack: no frame number in '" + r.filename + "'");
+        if (have_agl) {
+            const auto it = agl.find(r.num);
+            if (it == agl.end())
+                throw std::runtime_error("loadStillSensorTrack: " + agl_csv + " has no Num " + std::to_string(r.num));
+            r.s.agl_m = it->second;
+        } else {
+            r.s.agl_m = std::stod(f[5]);
+        }
+        r.s.omega_rad = std::stod(f[6]) * deg;
+        r.s.kappa_rad = std::stod(f[7]) * deg;
+        r.s.heading_rad = std::stod(f[8]) * deg;
+        out.push_back(std::move(r));
+    }
+    if (out.empty()) throw std::runtime_error("loadStillSensorTrack: no rows in " + flight_csv);
+    return out;
 }

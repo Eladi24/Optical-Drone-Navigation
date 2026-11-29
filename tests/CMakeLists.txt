@@ -33,6 +33,7 @@ dronenav_add_test(test_unit unit
     test_prewarp.cpp
     test_kalman.cpp
     test_vo_kalman.cpp
+    test_stills_vo.cpp
     test_thread_pool.cpp
     test_navigation_view.cpp)
 

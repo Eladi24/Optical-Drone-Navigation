@@ -1,0 +1,97 @@
+#pragma once
+// Stills visual odometry in C++ (2026-11-29, plan "Port the stills VO to C++"): the VO step that KF-VO
+// (VoKalmanFilter) predicts with, computed causally from consecutive stills instead of replayed from
+// CSV Files/vo_replay_<sample>.csv.
+//
+// Two parts, each an exact mirror of the Python reference (constants unchanged):
+//  * registerVoPair()  = scripts/stills_visual_odometry.py register(): SIFT (3000) on a 1/4-res grey still, BF L2 knn,
+//    Lowe 0.8, >= 10 good, estimateAffinePartial2D RANSAC 3 px / 5000 / 0.999; the nadir displacement is where the
+//    centre of still i+1 lies in still i's pixels, minus the centre (full-res px, image frame of still i); ok iff
+//    RANSAC inliers >= 30.
+//  * VoStepModel       = scripts/stills_odometry_fusion.py design() x calibration W -> body (forward, right) step,
+//    predict_steps(prior="steplen") for failed pairs, body_to_world() by the compass heading of still i, and
+//    causal_fusion_compare.step_var() for the variance (frozen noise model).
+// Declared causal deviation: before the FIRST ok pair Python's prior is the whole-flight median ok step (future data);
+// here it is a ZERO step with the vo_fail variance (platform-agnostic: steps are ~80 m/still on UAV-VisLoc, ~3.4 m on
+// AerialVL). The Python reference has the same option (predict_steps(..., causal_fallback=True)).
+// No GNSS input: altitude (AGL), attitude (Omega, Kappa) and compass (Phi1) are the platform's own sensors.
+#include <opencv2/core.hpp>
+#include <opencv2/features2d.hpp>
+#include <cstdio>
+#include <deque>
+#include <string>
+#include <vector>
+
+#include "TelemetryImporter.hpp"   // StillSensors, loadStillSensorTrack
+#include "VoKalmanFilter.hpp"      // VoStep
+
+struct VoFeatures {
+    std::vector<cv::KeyPoint> kp;
+    cv::Mat des;          // owned copy (never aliases a caller's frame buffer: stale-cache rule)
+    cv::Size size;        // the 1/4-res image the features came from
+    int full_width = 0;   // full-res width, to convert 1/4-res px back to full-res px exactly
+};
+
+struct VoPair {
+    bool registered = false;   // false = register() returned None (Python writes an empty row)
+    int matches = 0, inliers = 0;
+    double disp_x = 0, disp_y = 0;   // full-res px, image frame of the FROM still
+    double rot_deg = 0, scale = 0;
+    bool ok = false;                 // registered && inliers >= kMinInliers
+};
+
+namespace stillsvo {
+constexpr int    kFeatures   = 3000;
+constexpr double kRatio      = 0.8;
+constexpr double kRansacPx   = 3.0;   // at 1/4 resolution
+constexpr int    kMinInliers = 30;
+constexpr int    kPriorWindow = 5;    // predict_steps: median of the last 5 ok step lengths
+
+// Full-res BGR or grey frame -> the 1/4-res grey image the VO runs on (INTER_AREA; the live-loop input).
+cv::Mat reduceFrame(const cv::Mat& frame);
+// Original JPEG decoded like the Python reference (IMREAD_REDUCED_GRAYSCALE_4).
+cv::Mat readReducedJpeg(const std::string& path);
+}  // namespace stillsvo
+
+class VoFeatureExtractor {
+public:
+    VoFeatureExtractor();
+    VoFeatures extract(const cv::Mat& reduced_grey, int full_width) const;
+private:
+    cv::Ptr<cv::SIFT> sift_;
+};
+
+VoPair registerVoPair(const VoFeatures& from, const VoFeatures& to);
+
+struct VoCalibration {
+    double W[4][2] = {};                 // CSV Files/stills_vo_calibration.json "W"
+    double k_ok = 0, s0_ok = 0;          // noise_model.json vo_ok
+    double k_fail = 0, s0_fail = 0;      // noise_model.json vo_fail
+    // Reads both JSON files (cv::FileStorage). Throws std::runtime_error if either is missing or malformed.
+    static VoCalibration load(const std::string& calib_json, const std::string& noise_json);
+};
+
+class VoStepModel {
+public:
+    explicit VoStepModel(const VoCalibration& cal) : cal_(cal) {}
+    // World step (E, N metres) from still `from` to still `to`, and its per-axis variance. `width_px` = full-res
+    // image width (the design matrix uses disp / width).
+    VoStep step(const StillSensors& from, const StillSensors& to, const VoPair& pair, double width_px);
+private:
+    VoCalibration cal_;
+    std::deque<double> last_ok_len_;
+};
+
+// Writes the Python stills_vo CSV schema (From_Num,To_Num,Matches,Inliers,Disp_X_Px,Disp_Y_Px,Rot_Deg,Scale,Ok plus the
+// "#full_res" row) so scripts/stills_odometry_fusion.load_flight reads a C++ run unchanged.
+class VoPairCsvWriter {
+public:
+    VoPairCsvWriter(const std::string& path, int full_w, int full_h);
+    void write(int from_num, int to_num, const VoPair& p);
+private:
+    std::FILE* f_ = nullptr;
+public:
+    ~VoPairCsvWriter();
+    VoPairCsvWriter(const VoPairCsvWriter&) = delete;
+    VoPairCsvWriter& operator=(const VoPairCsvWriter&) = delete;
+};
