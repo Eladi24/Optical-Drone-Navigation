@@ -334,6 +334,30 @@ inline std::vector<DatasetSampleConfig> getDatasetSamples() {
         "Videos/dataset_uavvisloc_av4.avi",
         /*consensus_half_m=*/870.0,
     });
+    // av5/av6 (2026-12-01): FRESH, SEALED test sequences (pre-registered sqrtP uncertainty re-test, commit ff82a06; no
+    // design decision may use them). av5 = long_trajtr/2023-03-18-12-18-25 (midday, 1170 frames, 4.4 km), av6 =
+    // short_trajtr/2023-03-18-16-30-27 (16:33 local, 952 frames, 3.6 km). Same adapter and conventions as av1-av4;
+    // all frames present (the extractor now reads frames straddling two zip parts).
+    samples.push_back({
+        "uavvisloc_av5", "uavvisloc",
+        "Datasets/UAV_VisLoc_dataset/av5/drone", "av5", 1170,
+        "Datasets/UAV_VisLoc_dataset/av5/av5.csv",
+        "Images/map_clean_aerialvl_large.png",
+        "Datasets/aerialvl_coordinates_range.csv",
+        "aerialvl_large",
+        "Videos/dataset_uavvisloc_av5.avi",
+        /*consensus_half_m=*/870.0,
+    });
+    samples.push_back({
+        "uavvisloc_av6", "uavvisloc",
+        "Datasets/UAV_VisLoc_dataset/av6/drone", "av6", 952,
+        "Datasets/UAV_VisLoc_dataset/av6/av6.csv",
+        "Images/map_clean_aerialvl_large.png",
+        "Datasets/aerialvl_coordinates_range.csv",
+        "aerialvl_large",
+        "Videos/dataset_uavvisloc_av6.avi",
+        /*consensus_half_m=*/870.0,
+    });
     // Heading-tracked variants (2026-11-26, INVESTIGATION_LOG "AerialVL Heading Sign Sweep" + pre-registration):
     // same images and video cache as the base sequence, but Phi1 from the camera-only VO turns
     // (scripts/prepare_aerialvl.py heading-track) instead of the constant 90. Separate sample names so no baseline
