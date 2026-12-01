@@ -70,7 +70,7 @@ def summarize(gt_path, tel_path):
     if not r or not r.get("n"):
         return r, tel, {}
     tel_by_frame = {t["frame"]: t for t in tel}
-    used = [row for row in r["rows"] if row["gap"] <= 15]
+    used = [row for row in r["rows"] if row["gap"] <= 15 and not row["excluded"]]   # excluded = label defect
     raw = [row["raw_err"] for row in used]
     # Discrimination: do inlier counts separate good picks from bad ones? (The stale-cache bug made
     # them pure noise: every frame was verified against frame 0's keypoints.)

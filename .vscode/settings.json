@@ -60,5 +60,11 @@
         "thread": "cpp",
         "cinttypes": "cpp",
         "typeinfo": "cpp"
+    },
+    // Pin the generator: CMake Tools picks Ninja whenever it is installed, which broke build/ (Makefiles) on
+    // 2026-12-01. The ONNX source override keeps configures off the (blocked) GitHub download, see CLAUDE.md.
+    "cmake.generator": "Unix Makefiles",
+    "cmake.configureSettings": {
+        "FETCHCONTENT_SOURCE_DIR_ONNXRUNTIME_DIST": "${workspaceFolder}/build/_deps/onnxruntime_dist-src"
     }
 }

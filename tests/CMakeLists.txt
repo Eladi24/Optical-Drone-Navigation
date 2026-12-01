@@ -35,7 +35,8 @@ dronenav_add_test(test_unit unit
     test_vo_kalman.cpp
     test_stills_vo.cpp
     test_thread_pool.cpp
-    test_navigation_view.cpp)
+    test_navigation_view.cpp
+    test_gt_exclusions.cpp)
 
 dronenav_add_test(test_integration integration
     test_split_pipeline.cpp)
@@ -58,3 +59,12 @@ set_tests_properties(main_cli_rejects_unknown_algorithm PROPERTIES LABELS unit
 add_test(NAME main_switch_list_complete
     COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/src -P ${CMAKE_CURRENT_SOURCE_DIR}/check_switch_list.cmake)
 set_tests_properties(main_switch_list_complete PROPERTIES LABELS unit)
+
+# Python twin of test_gt_exclusions.cpp (2026-12-01): the scoring scripts and the C++ side must read the same
+# exclusion table. Stdlib only; registered only where a Python 3 interpreter exists (the CI container may lack one).
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME python_gt_exclusions
+        COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_gt_exclusions.py)
+    set_tests_properties(python_gt_exclusions PROPERTIES LABELS unit)
+endif()

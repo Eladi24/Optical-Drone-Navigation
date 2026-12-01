@@ -38,6 +38,10 @@ import argparse
 import csv
 import math
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gt_exclusions  # noqa: E402
 
 M_PER_DEG_LAT = 111320.0
 
@@ -113,7 +117,7 @@ def error_stats(vals):
     return {"mean": mean, "median": median, "max": max(vals), "a_at": a_at}
 
 
-def compute_stats(gt_path, telemetry_path, max_frame_gap=15):
+def compute_stats(gt_path, telemetry_path, max_frame_gap=15, sample=None):
     """Core ground-truth-vs-telemetry comparison, importable for the aggregate
     benchmark runner (scripts/run_benchmark.py) as well as this script's own
     CLI. Returns None if either file has no usable rows; otherwise a dict:
@@ -130,8 +134,15 @@ def compute_stats(gt_path, telemetry_path, max_frame_gap=15):
                                   candidate at all -- distinct from outlier
                                   rejection, see STRATEGY.md Sec 4.3 #2)
         total_frames          -- telemetry row count, for context
-        rows                  -- per-point detail (frame/time/label/errors/gap)
+        rows                  -- per-point detail (frame/time/label/errors/gap/excluded)
+        excluded_gt, exclusion_spans -- ground-truth points skipped because their frame lies in a span of
+                                  data/ground_truth_exclusions.csv (dataset label defects; 2026-12-01). The
+                                  sample is taken from the GT file name (ground_truth_<sample>.csv) unless
+                                  `sample` is given.
     """
+    if sample is None:
+        sample = gt_exclusions.sample_from_gt_path(gt_path)
+    spans = gt_exclusions.spans_for(sample) if sample else []
     gt = load_ground_truth(gt_path)
     telemetry = load_telemetry(telemetry_path)
     if not gt or not telemetry:
@@ -140,6 +151,7 @@ def compute_stats(gt_path, telemetry_path, max_frame_gap=15):
     raw_errors, filt_errors, ranks = [], [], []
     pdm_dists = {1: [], 5: [], 10: []}
     skipped_gap = 0
+    excluded_gt = 0
     rows = []
 
     for pt in gt:
@@ -150,7 +162,13 @@ def compute_stats(gt_path, telemetry_path, max_frame_gap=15):
         rows.append({**pt, "gap": gap, "raw_err": raw_err, "filt_err": filt_err,
                      "confidence": row["confidence"], "rank": row["correct_candidate_rank"],
                      "top1_min_dist": row["top1_min_dist"], "top5_min_dist": row["top5_min_dist"],
-                     "top10_min_dist": row["top10_min_dist"]})
+                     "top10_min_dist": row["top10_min_dist"],
+                     "excluded": gt_exclusions.is_excluded(pt["frame"], spans)})
+
+        # Untrusted label (dataset defect): neither an error nor a recall/PDM sample.
+        if rows[-1]["excluded"]:
+            excluded_gt += 1
+            continue
 
         # Points whose nearest telemetry row is beyond max_frame_gap aren't a
         # real comparison (e.g. a partial/killed run whose telemetry stops
@@ -167,7 +185,8 @@ def compute_stats(gt_path, telemetry_path, max_frame_gap=15):
             if row[key] is not None:
                 pdm_dists[k].append(row[key])
 
-    result = {"n": len(raw_errors), "skipped_gap": skipped_gap, "rows": rows}
+    result = {"n": len(raw_errors), "skipped_gap": skipped_gap, "rows": rows,
+              "excluded_gt": excluded_gt, "exclusion_spans": spans}
     if not raw_errors:
         return result
 
@@ -225,6 +244,8 @@ def main():
     print("-" * 62)
     for r in result["rows"]:
         gap_flag = f"  [gap={r['gap']}f]" if r["gap"] > args.max_frame_gap else ""
+        if r["excluded"]:
+            gap_flag += "  [excluded: label defect]"
         print(f"{r['frame']:>6} {r['time_sec']:>8.1f} {r['label']:>14} "
               f"{r['raw_err']:>10.1f} {r['filt_err']:>11.1f} {r['confidence']:>6.2f}{gap_flag}")
 
@@ -265,6 +286,10 @@ def main():
     if result["skipped_gap"]:
         skip_note = (f" ({result['skipped_gap']} skipped, nearest telemetry row "
                      f"> {args.max_frame_gap} frames away)")
+    if result["excluded_gt"]:
+        spans = "; ".join(f"frames {a}-{b}: {why}" for a, b, why in result["exclusion_spans"])
+        skip_note += (f" ({result['excluded_gt']} excluded as dataset label defects -- "
+                      f"data/ground_truth_exclusions.csv: {spans})")
     print(f"\n{result['n']} ground-truth point(s) evaluated{skip_note}.")
 
 

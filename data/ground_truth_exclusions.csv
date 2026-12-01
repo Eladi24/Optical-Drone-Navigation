@@ -1,0 +1,8 @@
+# Ground-truth spans that are NOT scored: dataset label defects, never estimator failures.
+# One row per span. Frames are 0-based VIDEO frame indices (= image filename number - 1), inclusive.
+# Single source of truth, read by C++ (loadGroundTruthPath: the live view, R@k telemetry columns, end-of-run graph)
+# and Python (scripts/gt_exclusions.py: stills_odometry_fusion.GT_EXCLUDE, evaluate_ground_truth.py).
+# Adding a span is a scoring change: log it in INVESTIGATION_LOG.md with the evidence.
+# The reason is the rest of the line (it may contain commas). Lines starting with '#' are comments.
+sample,first_frame,last_frame,reason
+uavvisloc_06,92,183,GPS labels 6 stills behind the images after a timestamp inversion at row 93 (found 2026-11-29)

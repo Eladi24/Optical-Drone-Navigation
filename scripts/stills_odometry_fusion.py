@@ -74,7 +74,10 @@ MIN_VO_INLIERS = 30
 # decision). 06: timestamp inversion at row 93, then GPS labels run 6 stills behind the images until the 377 m catch-up
 # step at frame 184 (INVESTIGATION_LOG "flight 06's wrong-consensus tail is a GROUND-TRUTH LABELLING DEFECT").
 # load_flight exposes the mask as S["gt_ok"]; scoring uses scored().
-GT_EXCLUDE = {"06": [(92, 183)]}
+# Since 2026-12-01 the spans live in the tracked data/ground_truth_exclusions.csv (shared with the C++ side and
+# evaluate_ground_truth.py); keyed here by flight ("06"), as before.
+import gt_exclusions  # noqa: E402  (sys.path set above)
+GT_EXCLUDE = {s.removeprefix("uavvisloc_"): [(a, b) for a, b, _ in v] for s, v in gt_exclusions.load().items()}
 
 
 def scored(S, err, idx=None):

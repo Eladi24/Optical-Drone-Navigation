@@ -108,7 +108,7 @@ def combine(results, max_frame_gap):
         if not r or not r.get("n"):
             continue
         for row in r["rows"]:
-            if row["gap"] > max_frame_gap:
+            if row["gap"] > max_frame_gap or row.get("excluded"):   # excluded = dataset label defect
                 continue
             pooled_raw.append(row["raw_err"])
             pooled_filt.append(row["filt_err"])

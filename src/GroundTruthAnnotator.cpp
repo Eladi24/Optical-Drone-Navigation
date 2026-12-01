@@ -10,6 +10,7 @@
 #include <functional>
 #include <algorithm>
 #include <sys/stat.h>
+#include <stdexcept>
 
 namespace {
 
@@ -322,7 +323,54 @@ InitializationData readGroundTruthStart(const std::string& sample_name) {
     return {true, best_frame, {best_lat, best_lng}};
 }
 
-std::vector<std::pair<double, double>> loadGroundTruthPath(const std::string& sample_name) {
+std::vector<GroundTruthExclusion> loadGroundTruthExclusions(const std::string& sample_name,
+                                                            const std::string& exclusions_path) {
+    std::ifstream f(exclusions_path);
+    if (!f.is_open()) {
+        std::cerr << "WARNING: ground-truth exclusion table '" << exclusions_path
+                  << "' not found -- no labelled spans excluded (run from the repo root)." << std::endl;
+        return {};
+    }
+    std::vector<GroundTruthExclusion> spans;
+    std::string line;
+    bool header_seen = false;
+    int line_no = 0;
+    while (std::getline(f, line)) {
+        ++line_no;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty() || line[0] == '#') continue;
+        if (!header_seen) {   // first non-comment line is the header
+            if (line.rfind("sample,first_frame,last_frame,reason", 0) != 0)
+                throw std::runtime_error(exclusions_path + ": unexpected header '" + line + "'");
+            header_seen = true;
+            continue;
+        }
+        std::istringstream ss(line);
+        std::string sample, first_s, last_s, reason;
+        std::getline(ss, sample, ',');
+        std::getline(ss, first_s, ',');
+        std::getline(ss, last_s, ',');
+        std::getline(ss, reason);   // rest of the line
+        GroundTruthExclusion span{};
+        try {
+            size_t used_first = 0, used_last = 0;
+            span.first_frame = std::stoi(first_s, &used_first);
+            span.last_frame = std::stoi(last_s, &used_last);
+            if (used_first != first_s.size() || used_last != last_s.size()) throw std::invalid_argument("trailing");
+        } catch (const std::exception&) {
+            throw std::runtime_error(exclusions_path + ":" + std::to_string(line_no) + ": malformed row '" + line + "'");
+        }
+        if (sample.empty() || span.first_frame < 0 || span.last_frame < span.first_frame)
+            throw std::runtime_error(exclusions_path + ":" + std::to_string(line_no) + ": invalid span '" + line + "'");
+        span.reason = reason;
+        if (sample == sample_name) spans.push_back(span);
+    }
+    if (!header_seen) throw std::runtime_error(exclusions_path + ": no header row");
+    return spans;
+}
+
+std::vector<std::pair<double, double>> loadGroundTruthPath(const std::string& sample_name,
+                                                           const std::string& exclusions_path) {
     std::string path = "CSV Files/ground_truth_" + sample_name + ".csv";
     std::ifstream f(path);
     if (!f.is_open())
@@ -357,6 +405,17 @@ std::vector<std::pair<double, double>> loadGroundTruthPath(const std::string& sa
     for (const auto& [frame, coords] : rows) {
         if (frame >= 0 && frame <= max_frame)
             path_by_frame[frame] = coords;
+    }
+
+    // Dataset label defects: these frames have a ground-truth row, but it is wrong -- treat them as unlabelled.
+    for (const auto& span : loadGroundTruthExclusions(sample_name, exclusions_path)) {
+        int cleared = 0;
+        for (int k = span.first_frame; k <= span.last_frame && k <= max_frame; ++k) {
+            if (path_by_frame[k].first != 0.0) ++cleared;
+            path_by_frame[k] = {0.0, 0.0};
+        }
+        std::cout << "   Ground truth: frames " << span.first_frame << "-" << span.last_frame
+                  << " excluded (" << cleared << " labels; " << span.reason << ")" << std::endl;
     }
     return path_by_frame;
 }
