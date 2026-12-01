@@ -51,7 +51,10 @@ CSV_DIR = REPO / "CSV Files"
 SEQS = {"av1": "long_trajtr/2023-03-16-18-04-01", "av2": "short_trajtr/2023-03-18-16-55-37",
         # 2026-11-24 fresh test (parts 019-021, never seen by any design decision): midday on another day, and late
         # afternoon on av1's day.
-        "av3": "short_trajtr/2023-03-11-11-48-35", "av4": "short_trajtr/2023-03-16-16-58-43"}
+        "av3": "short_trajtr/2023-03-11-11-48-35", "av4": "short_trajtr/2023-03-16-16-58-43",
+        # 2026-12-01 fresh, sealed test (parts 002-004 + 021-023; scripts/extract_aerialvl_parts.py has the full index):
+        # midday and late afternoon on av2's day, routes not flown by av1-av4 in full.
+        "av5": "long_trajtr/2023-03-18-12-18-25", "av6": "short_trajtr/2023-03-18-16-30-27"}
 HFOV_DEG = 51.5           # CameraModel::kUavVisLocHfovDeg -- the frozen constant
 M_LAT = 111320.0
 HEADER = ["num", "filename", "date", "lat", "lon", "height", "Omega", "Kappa", "Phi1", "Phi2"]
@@ -85,9 +88,19 @@ def write_seq_csv(seq, rows, height, headings=None, out_name=None):
     return path
 
 
-def cmd_layout(_args):
+def selected(args):
+    """--seqs (default: every sequence). Re-running layout/calibrate-gsd on all sequences rewrites av1-av4's CSVs;
+    adding a new sequence should touch only that sequence (2026-12-01)."""
+    seqs = [x for x in (getattr(args, "seqs", None) or ",".join(SEQS)).split(",") if x]
+    unknown = [x for x in seqs if x not in SEQS]
+    if unknown:
+        raise SystemExit(f"unknown sequence(s) {unknown}; known: {list(SEQS)}")
+    return seqs
+
+
+def cmd_layout(args):
     OUT.mkdir(parents=True, exist_ok=True)
-    for seq in SEQS:
+    for seq in selected(args):
         rows = frames_of(seq)
         dts = np.diff([r[0] for r in rows]) / 1000.0
         kx = M_LAT * math.cos(math.radians(rows[0][2]))
@@ -109,6 +122,11 @@ def cmd_layout(_args):
               f"max step {max(steps):.1f} m")
 
     # Map: the large geo-referenced map, bounds from its filename (@large_map@LT_lon@LT_lat@RB_lon@RB_lat@.tif).
+    # Shared by every sequence: written once, never regenerated under existing runs (2026-12-01).
+    if (REPO / "Images" / "map_clean_aerialvl_large.png").exists() and \
+            (REPO / "Datasets" / "aerialvl_coordinates_range.csv").exists():
+        print("map + bounds already present (shared by all sequences) -- not regenerated")
+        return
     import cv2
     import tifffile
     tif = next((SRC / "geo_referenced_map").glob("@large_map@*.tif"))
@@ -162,9 +180,10 @@ def cmd_calibrate_gsd(args):
         return float(np.median(g))
 
     fit = summarise(args.fit_seq, pairs(args.fit_seq))
-    gsd = {args.fit_seq: fit}
+    todo = selected(args)
+    gsd = {args.fit_seq: fit} if args.fit_seq in todo else {}
     src = {args.fit_seq: args.fit_seq}
-    for seq in SEQS:
+    for seq in todo:
         if seq == args.fit_seq:
             continue
         own = summarise(seq, pairs(seq))
@@ -174,7 +193,13 @@ def cmd_calibrate_gsd(args):
         gsd[seq] = fit if abs(rel) <= 0.05 else own
         src[seq] = args.fit_seq if abs(rel) <= 0.05 else f"{seq} itself (differs {rel * 100:+.1f}% from {args.fit_seq})"
 
-    with open(OUT / "gsd_calibration.txt", "w") as f:
+    # Merge: lines of sequences not processed in this call are kept as they are.
+    cal_path = OUT / "gsd_calibration.txt"
+    kept = [ln for ln in (cal_path.read_text().splitlines() if cal_path.exists() else [])
+            if ln.split(" ", 1)[0] not in gsd]
+    with open(cal_path, "w") as f:
+        for ln in kept:
+            f.write(ln + "\n")
         for seq, g in gsd.items():
             width = 2048
             agl = g * width / (2 * math.tan(math.radians(HFOV_DEG / 2)))
@@ -229,8 +254,10 @@ def cmd_heading_track(args):
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("layout")
+    lay = sub.add_parser("layout")
+    lay.add_argument("--seqs", default=None, help="comma-separated (default: all); e.g. av5,av6")
     c = sub.add_parser("calibrate-gsd")
+    c.add_argument("--seqs", default=None, help="comma-separated (default: all); the fit sequence is always read")
     c.add_argument("--fit-seq", default="av2")
     c.add_argument("--min-inliers", type=int, default=30)
     c.add_argument("--min-step-m", type=float, default=20.0)

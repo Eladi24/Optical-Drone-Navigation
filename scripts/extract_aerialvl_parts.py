@@ -16,9 +16,29 @@ short_trajtr/2023-03-18-16-55-37. Frames are named @<UTC ms>@<lon>@<lat>@.png.
 Parts 019-021 (2026-11-24): short_trajtr/2023-03-11-11-48-35 (922 frames, midday) and
 short_trajtr/2023-03-16-16-58-43 (501 frames, 17:02 local) -- the av3/av4 fresh test.
 
+Full index (parsed from the central directory 2026-12-01; local time = UTC+8; all inside the large map):
+    sequence                           frames  GB    parts  start             path    project name / status
+    long_trajtr/2023-03-16-18-04-01      1322  3.76   1-2   03-16 18:06 dusk  5.0 km  av1 (design; only part 1 used: 639 fr)
+    long_trajtr/2023-03-18-12-18-25      1170  4.53   2-4   03-18 12:21       4.4 km  av5 (fresh, sealed 2026-12-01)
+    long_trajtr/2023-03-18-12-47-05      1385  5.29   4-7   03-18 12:49       5.2 km  unused
+    long_trajtr/2023-03-18-14-38-32      2111  8.45   7-11  03-18 14:42       8.1 km  unused
+    long_trajtr/2023-03-18-15-01-14      1889  7.35  11-14  03-18 15:04       6.9 km  unused
+    long_trajtr/2023-03-18-15-40-18      2603 10.31  14-19  03-18 15:43       9.9 km  unused
+    short_trajtr/2023-03-11-11-48-35      922  3.17  19-20  03-11 11:51       2.7 km  av3 (fresh look done 2026-11-24)
+    short_trajtr/2023-03-16-16-58-43      501  1.94  20-21  03-16 17:02       1.9 km  av4 (fresh look done 2026-11-29)
+    short_trajtr/2023-03-18-16-30-27      952  3.81  21-23  03-18 16:33       3.6 km  av6 (fresh, sealed 2026-12-01)
+    short_trajtr/2023-03-18-16-43-16     1205  4.81  23-25  03-18 16:44       4.5 km  unused
+    short_trajtr/2023-03-18-16-55-37     1076  4.31  25-27  03-18 16:57       4.1 km  av2 (design; only part 27 used: 498 fr)
+Without part 027 on disk, fetch only its last 8 MB with an HTTP range request and pass it as --cd-tail (the central
+directory is ~1-2 MB at the very end). Members that straddle two parts are read across them when both are on disk
+(before 2026-12-01 they were skipped: av3 lost 1 of 922 frames, av4 1 of 501). --only limits extraction to sequence
+prefixes, so neighbouring sequences in shared parts are not extracted by accident.
+
 Usage:
     python3 -I scripts/extract_aerialvl_parts.py \
-        --parts-dir Datasets/AerialVL/val_zip_parts --out Datasets/AerialVL/extracted [--parts 19,20,21]
+        --parts-dir Datasets/AerialVL/val_zip_parts --out Datasets/AerialVL/extracted [--parts 19,20,21] \
+        [--cd-tail tail.bin --cd-tail-start <byte offset of the tail inside part 027>] \
+        [--only short_trajtr/2023-03-18-16-30-27,long_trajtr/2023-03-18-12-18-25]
 """
 import argparse
 import collections
@@ -31,13 +51,16 @@ PART = 2 ** 31
 LAST_PART = 27
 
 
-def read_central_directory(last_part: Path):
-    base = (LAST_PART - 1) * PART
+def read_central_directory(last_part: Path, tail_start: int = 0):
+    """`last_part` is part 027, or (tail_start > 0) just its tail beginning at byte `tail_start` of part 027."""
+    base = (LAST_PART - 1) * PART + tail_start
     d = last_part.read_bytes()
     e = d.rfind(b"PK\x06\x06")  # ZIP64 end-of-central-directory record
     if e < 0:
         sys.exit("ZIP64 EOCD not found in the last part")
     cd_size, cd_off = struct.unpack("<QQ", d[e + 40:e + 56])
+    if cd_off < base:
+        sys.exit("central directory starts before the fetched tail; fetch a longer tail")
     cd = d[cd_off - base: cd_off - base + cd_size]
     ents, i = [], 0
     while i < len(cd) and cd[i:i + 4] == b"PK\x01\x02":
@@ -64,6 +87,25 @@ def read_central_directory(last_part: Path):
     return ents
 
 
+def read_abs(have, off: int, n: int):
+    """Read n bytes at absolute archive offset `off`, continuing into the next part when needed.
+    Returns None if any needed part is not on disk (or a part is shorter than a full split)."""
+    out = bytearray()
+    while n > 0:
+        part = off // PART + 1
+        if part not in have:
+            return None
+        with open(have[part], "rb") as f:
+            f.seek(off - (part - 1) * PART)
+            chunk = f.read(min(n, part * PART - off))
+        if not chunk:
+            return None
+        out += chunk
+        off += len(chunk)
+        n -= len(chunk)
+    return bytes(out)
+
+
 def safe_relpath(name: str):
     p = PurePosixPath(name)
     if p.is_absolute() or ".." in p.parts or not p.parts:
@@ -78,10 +120,18 @@ def main():
     ap.add_argument("--parts", default=None,
                     help="comma-separated part numbers to extract from (e.g. 19,20,21); default: every part on disk. "
                          "The last part is always read for the central directory.")
+    ap.add_argument("--cd-tail", type=Path, default=None,
+                    help="range-fetched tail of part 027 holding the central directory (instead of the whole part)")
+    ap.add_argument("--cd-tail-start", type=int, default=0, help="byte offset of --cd-tail inside part 027")
+    ap.add_argument("--only", default=None,
+                    help="comma-separated member-path prefixes to extract (e.g. short_trajtr/2023-03-18-16-30-27)")
     args = ap.parse_args()
 
-    last = args.parts_dir / f"VAL.zip.{LAST_PART:03d}"
-    ents = read_central_directory(last)
+    if args.cd_tail:
+        ents = read_central_directory(args.cd_tail, args.cd_tail_start)
+    else:
+        ents = read_central_directory(args.parts_dir / f"VAL.zip.{LAST_PART:03d}")
+    only = [x.strip().rstrip("/") + "/" for x in args.only.split(",")] if args.only else None
     have = {int(p.suffix[1:]): p for p in args.parts_dir.glob("VAL.zip.[0-9][0-9][0-9]")}
     if args.parts:
         want = {int(x) for x in args.parts.split(",")}
@@ -96,25 +146,21 @@ def main():
             continue
         if e["name"].endswith("/"):
             continue
-        part = e["off"] // PART + 1
+        if only and not any(e["name"].startswith(o) for o in only):
+            continue
         top = str(rel.parent)
-        if part not in have:
+        lh = read_abs(have, e["off"], 30)
+        if lh is None:
             skipped[top] += 1
             continue
-        base = (part - 1) * PART
-        with open(have[part], "rb") as f:
-            f.seek(e["off"] - base)
-            lh = f.read(30)
-            if lh[:4] != b"PK\x03\x04":
-                print(f"  bad local header: {e['name']}")
-                continue
-            nl, el = struct.unpack("<HH", lh[26:30])
-            start = e["off"] - base + 30 + nl + el
-            if start + e["csz"] > have[part].stat().st_size:
-                skipped[top] += 1  # straddles into the next (missing or separate) part
-                continue
-            f.seek(start)
-            payload = f.read(e["csz"])
+        if lh[:4] != b"PK\x03\x04":
+            print(f"  bad local header: {e['name']}")
+            continue
+        nl, el = struct.unpack("<HH", lh[26:30])
+        payload = read_abs(have, e["off"] + 30 + nl + el, e["csz"])
+        if payload is None:
+            skipped[top] += 1  # needs a part that is not on disk (incl. straddling into one)
+            continue
         data = zlib.decompress(payload, -15) if e["meth"] == 8 else payload
         if len(data) != e["usz"] or (zlib.crc32(data) & 0xFFFFFFFF) != e["crc"]:
             print(f"  CRC/size mismatch, skipped: {e['name']}")
