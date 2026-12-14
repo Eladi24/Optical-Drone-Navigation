@@ -26,6 +26,10 @@ PREDICTIONS (written 2026-12-14 before the first filter run):
   P2  error improves most on drift-heavy, anchor-poor stretches (01, 08, av1, av6 last quarter); median changes little
       (<= 2 m) on anchor-rich flights (03, 04, av2, av5).
   P3  pooled design mean improves by >= 5%; no flight's mean worse by more than 5%.
+  v2 (--v2, declared after v1 failed P3 on flight 10): the white rotation noise per stretch comes from the frozen VO
+  noise model instead of the ML fit (v1 put it at 0, letting beta chase noise); only the walk q is fitted. Same rule:
+  pooled mean >= 5% better AND no flight's mean worse by more than 5%. Prediction: a slower walk; 10 back within 5%
+  of baseline; 01/08 keep most of their gain.
   Likeliest failure: a larger P widens the gate and admits decoys (av3/av1-style), raising p90 on some flights.
 
   python3 scripts/kfvo_bias_diag.py [--refit]
@@ -46,6 +50,7 @@ import vo_drift_calibration_diag as vdd  # noqa: E402
 from fusion_tail_diag import HELD_OUT  # noqa: E402
 
 MODEL_PATH = cfc.OUT / "heading_bias_model.json"
+MODEL_V2_PATH = cfc.OUT / "heading_bias_model_v2.json"
 WIN_M = 500.0
 
 
@@ -56,11 +61,12 @@ def ctx_of(fl, calib):
     return kud.prep_live(fl, calib, est, win)
 
 
-def rotation_series(ctx):
+def rotation_series(ctx, var=None):
     """Per consecutive WIN_M stretch of dead-reckoned path: rotation error (rad, GPS vs VO displacement; NaN if the
     stretch has <= 90% ok VO pairs or untrusted GT) and its path length."""
     ps, ok, g = ctx["path_s"], ctx["S"]["vo_ok"], ctx["S"]["gt_ok"]
-    r, ln, s = [], [], 0
+    r, ln, wv, s = [], [], [], 0
+    cv = None if var is None else np.concatenate([[0.0], np.cumsum(var)])
     while True:
         e = int(np.searchsorted(ps, ps[s] + WIN_M))
         if e >= ctx["n"]:
@@ -69,8 +75,12 @@ def rotation_series(ctx):
         good = g[s:e + 1].all() and ok[s:e].mean() > 0.9
         r.append(np.arctan2(dv[0] * dg[1] - dv[1] * dg[0], dv @ dg) if good else np.nan)
         ln.append(ps[e] - ps[s])
+        # white rotation noise of this stretch implied by the frozen per-step VO noise: lateral sd / length
+        wv.append(np.nan if cv is None else (cv[e] - cv[s]) / max(np.linalg.norm(dv), 1.0) ** 2)
         s = e
-    return np.array(r), np.array(ln)
+    if var is None:
+        return np.array(r), np.array(ln)
+    return np.array(r), np.array(ln), np.array(wv)
 
 
 def local_level_nll(series, q, sw2, s02):
@@ -90,6 +100,24 @@ def local_level_nll(series, q, sw2, s02):
             b += K * inn
             v *= (1 - K)
     return nll
+
+
+def fit_model_v2(calib, nm):
+    """Variant v2 (declared 2026-12-14 after v1 failed on flight 10): the white rotation noise per stretch is NOT fitted
+    (v1's ML put it at 0, a boundary solution) but taken from the frozen VO noise model; only the walk q is fitted."""
+    series, means, wvs = [], [], []
+    for fl in vdd.FIT:
+        ctx = ctx_of(fl, calib)
+        r, ln, wv = rotation_series(ctx, cfc.step_var(ctx, nm))
+        series.append((r, ln)); means.append(np.nanmean(r)); wvs += list(wv[~np.isnan(r)])
+    s02, sw2 = float(np.mean(np.square(means))), float(np.median(wvs))
+    res = minimize(lambda th: local_level_nll(series, np.exp(th[0]), sw2, s02), x0=np.log([1e-6]),
+                   method="Nelder-Mead", options={"xatol": 1e-8, "fatol": 1e-8})
+    m = {"s0_rad": float(np.sqrt(s02)), "q_rad2_per_m": float(np.exp(res.x[0])), "sw_rad": float(np.sqrt(sw2)),
+         "win_m": WIN_M, "flights": list(vdd.FIT), "variant": "v2: white noise fixed from the VO noise model",
+         "note": "kfvo_bias_diag.py --v2, frozen 2026-12-14 before its filter run"}
+    json.dump(m, open(MODEL_V2_PATH, "w"), indent=2)
+    return m
 
 
 def fit_model(calib):
@@ -192,10 +220,14 @@ def metrics(ctx, out, pee, nm, sel=None):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--refit", action="store_true", help="refit the heading-bias model (overwrites the frozen file)")
+    ap.add_argument("--v2", action="store_true", help="variant v2: white noise fixed from the VO noise model")
     a = ap.parse_args()
     assert not (set(vdd.FIT + vdd.OUT) & HELD_OUT)
     calib, nm = json.load(open(sof.CALIB_PATH)), json.load(open(cfc.NOISE_PATH))
-    bm = fit_model(calib) if (a.refit or not MODEL_PATH.exists()) else json.load(open(MODEL_PATH))
+    if a.v2:
+        bm = fit_model_v2(calib, nm) if (a.refit or not MODEL_V2_PATH.exists()) else json.load(open(MODEL_V2_PATH))
+    else:
+        bm = fit_model(calib) if (a.refit or not MODEL_PATH.exists()) else json.load(open(MODEL_PATH))
     print(f"heading-bias model: s0 {np.degrees(bm['s0_rad']):.2f} deg, random walk "
           f"{np.degrees(np.sqrt(bm['q_rad2_per_m'] * 1000)):.2f} deg per sqrt(km), white {np.degrees(bm['sw_rad']):.2f} "
           f"deg per {WIN_M:.0f} m stretch")
