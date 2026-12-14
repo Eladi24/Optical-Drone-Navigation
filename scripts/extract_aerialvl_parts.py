@@ -20,14 +20,14 @@ Full index (parsed from the central directory 2026-12-01; local time = UTC+8; al
     sequence                           frames  GB    parts  start             path    project name / status
     long_trajtr/2023-03-16-18-04-01      1322  3.76   1-2   03-16 18:06 dusk  5.0 km  av1 (design; only part 1 used: 639 fr)
     long_trajtr/2023-03-18-12-18-25      1170  4.53   2-4   03-18 12:21       4.4 km  av5 (fresh, sealed 2026-12-01)
-    long_trajtr/2023-03-18-12-47-05      1385  5.29   4-7   03-18 12:49       5.2 km  unused
+    long_trajtr/2023-03-18-12-47-05      1385  5.29   4-7   03-18 12:49       5.2 km  fresh, SEALED 2026-12-14 (Phase 4 exit test)
     long_trajtr/2023-03-18-14-38-32      2111  8.45   7-11  03-18 14:42       8.1 km  unused
     long_trajtr/2023-03-18-15-01-14      1889  7.35  11-14  03-18 15:04       6.9 km  unused
     long_trajtr/2023-03-18-15-40-18      2603 10.31  14-19  03-18 15:43       9.9 km  unused
     short_trajtr/2023-03-11-11-48-35      922  3.17  19-20  03-11 11:51       2.7 km  av3 (fresh look done 2026-11-24)
     short_trajtr/2023-03-16-16-58-43      501  1.94  20-21  03-16 17:02       1.9 km  av4 (fresh look done 2026-11-29)
     short_trajtr/2023-03-18-16-30-27      952  3.81  21-23  03-18 16:33       3.6 km  av6 (fresh, sealed 2026-12-01)
-    short_trajtr/2023-03-18-16-43-16     1205  4.81  23-25  03-18 16:44       4.5 km  unused
+    short_trajtr/2023-03-18-16-43-16     1205  4.81  23-25  03-18 16:44       4.5 km  fresh, SEALED 2026-12-14 (Phase 4 exit test)
     short_trajtr/2023-03-18-16-55-37     1076  4.31  25-27  03-18 16:57       4.1 km  av2 (design; only part 27 used: 498 fr)
 Without part 027 on disk, fetch only its last 8 MB with an HTTP range request and pass it as --cd-tail (the central
 directory is ~1-2 MB at the very end). Members that straddle two parts are read across them when both are on disk
