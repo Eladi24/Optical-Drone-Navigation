@@ -1,0 +1,16 @@
+{
+  "s0_rad": 0.08365645043171642,
+  "q_rad2_per_m": 1.3545347231453443e-05,
+  "sw_rad": 3.503739119538329e-09,
+  "win_m": 500.0,
+  "flights": [
+    "01",
+    "03",
+    "04",
+    "08",
+    "10",
+    "av1",
+    "av2"
+  ],
+  "note": "kfvo_bias_diag.py local-level ML fit, frozen 2026-12-14 before any filter run"
+}
