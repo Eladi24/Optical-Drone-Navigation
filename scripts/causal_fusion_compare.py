@@ -32,6 +32,7 @@ OUT = REPO / "Images" / "causal_fusion"
 NOISE_PATH = OUT / "noise_model.json"
 
 MIN_INL, GATE_R, R_AGREE = 16, 100.0, sof.R_AGREE
+BLIND_VMAX = 30.0         # m/s, blind-start variance bound (step_var); 0 = previous behaviour (2026-12-14)
 CHI2_2_99 = 9.21          # chi-square, 2 dof, 99%
 RECOVER_AFTER = sof.MIN_SUPPORT   # consecutive rejected anchors before the consensus re-init check
 N_PARTICLES = 2000
@@ -225,7 +226,17 @@ def step_var(ctx, nm):
     u = np.linalg.norm(ctx["odo"], axis=1)
     ok = ctx["S"]["vo_ok"]
     vk, vf = nm["vo_ok"], nm["vo_fail"]
-    return np.where(ok, (vk["k"] * u) ** 2 + vk["s0"] ** 2, (vf["k"] * u) ** 2 + vf["s0"] ** 2)
+    var = np.where(ok, (vk["k"] * u) ** 2 + vk["s0"] ** 2, (vf["k"] * u) ** 2 + vf["s0"] ** 2)
+    if BLIND_VMAX > 0:
+        # Blind-start bound (2026-12-14; C++ VoStepModel mirrors it): before the first ok pair a ZERO step (causal live
+        # rule) gets max(vo_fail var, v^2/4 (T_to^2 - T_from^2)), T = seconds since still 0, which telescopes to
+        # (v T)^2 / 4 = a uniform disc of radius v T. Non-zero steps (the offline whole-flight-median prior) are unchanged.
+        first = int(np.argmax(ok)) if ok.any() else len(ok)
+        T = ctx["S"]["t"] - ctx["S"]["t"][0]
+        blind = (np.arange(len(u)) < first) & (u == 0)
+        add = BLIND_VMAX ** 2 / 4 * (T[1:] ** 2 - T[:-1] ** 2)
+        var = np.where(blind, np.maximum(var, add), var)
+    return var
 
 
 def _recover(ctx, i, xhat):

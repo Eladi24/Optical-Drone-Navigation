@@ -113,6 +113,40 @@ TEST(StillsVo, FeaturelessPairFailsAndIsNotAZeroStepFusedAsReal)
     EXPECT_NEAR(st.var, 3.5963351745629843 * 3.5963351745629843, 1e-9);   // ...with the vo_fail variance
 }
 
+// 2026-12-14 silent-data bug: before the first ok VO pair a zero step added only s0_fail^2 of variance, so KF-VO's P
+// claimed ~45 m while flight 08 flew 9.3 km over open water. The blind-start bound grows it like a disc of radius
+// v_max * T (T = seconds since the first still), telescoping over the steps.
+TEST(StillsVo, BlindStartVarianceGrowsWithElapsedTimeSquared)
+{
+    auto at = [](double t) { StillSensors x = sens(500, 0, 0, 90); x.time_s = t; return x; };
+    VoPair fail;                                     // not registered, not ok
+    VoStepModel m(designCalibration());
+    const double v2 = stillsvo::kBlindMaxSpeed * stillsvo::kBlindMaxSpeed / 4.0;
+    double sum = 0;
+    const double t[4] = {0, 4, 8, 12};
+    for (int i = 0; i < 3; ++i) {
+        const VoStep st = m.step(at(t[i]), at(t[i + 1]), fail, 3976.0);
+        EXPECT_DOUBLE_EQ(st.dE, 0.0);                // still a zero step: only the variance changes
+        EXPECT_NEAR(st.var, v2 * (t[i + 1] * t[i + 1] - t[i] * t[i]), 1e-9) << "step " << i;
+        sum += st.var;
+    }
+    EXPECT_NEAR(sum, (stillsvo::kBlindMaxSpeed * 12) * (stillsvo::kBlindMaxSpeed * 12) / 4.0, 1e-6);   // (v T)^2 / 4
+
+    VoPair ok;                                       // after the first ok pair the bound no longer applies
+    ok.registered = ok.ok = true; ok.disp_x = 0; ok.disp_y = -800;
+    m.step(at(12), at(16), ok, 3976.0);
+    const VoStep after = m.step(at(16), at(20), fail, 3976.0);
+    const double u = std::hypot(after.dE, after.dN);
+    EXPECT_GT(u, 0.0);                               // the steplen prior
+    EXPECT_NEAR(after.var, 0.35710893920301623 * 0.35710893920301623 * u * u + 3.5963351745629843 * 3.5963351745629843,
+                1e-9);
+
+    VoCalibration off = designCalibration();         // DRONENAV_NO_BLIND_BOUND: the previous behaviour, exactly
+    off.blind_vmax = 0.0;
+    VoStepModel m0(off);
+    EXPECT_NEAR(m0.step(at(0), at(4), fail, 3976.0).var, 3.5963351745629843 * 3.5963351745629843, 1e-12);
+}
+
 TEST(StillsVo, SensorTrackKeysOnFilenameAndChecksAgl)
 {
     testutil::ScopedTempCwd tmp;
@@ -129,6 +163,8 @@ TEST(StillsVo, SensorTrackKeysOnFilenameAndChecksAgl)
     EXPECT_DOUBLE_EQ(t[0].s.agl_m, 500.0);       // no AGL file -> telemetry height
     EXPECT_NEAR(t[0].s.omega_rad, M_PI / 180.0, 1e-12);
     EXPECT_NEAR(t[1].s.heading_rad, M_PI, 1e-12);
+    EXPECT_DOUBLE_EQ(t[0].s.time_s, 0.0);           // capture clock, seconds since the first still
+    EXPECT_DOUBLE_EQ(t[1].s.time_s, 3.0);
     {
         std::ofstream a("agl.csv");
         a << "Num,Height,Terrain,AGL\n220,500,100,400\n";   // lacks 261

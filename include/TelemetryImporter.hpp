@@ -82,6 +82,7 @@ struct StillSensors {
     double omega_rad = 0;    // attitude (pitch)
     double kappa_rad = 0;    // attitude (roll)
     double heading_rad = 0;  // compass Phi1
+    double time_s = 0;       // capture clock: seconds since the track's first still (a clock, not GNSS)
 };
 struct StillRecord {
     int num = 0;             // the CSV's `num` (VO CSV From_Num/To_Num key)

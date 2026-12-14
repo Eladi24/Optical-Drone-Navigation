@@ -248,6 +248,7 @@ std::vector<StillRecord> loadStillSensorTrack(const std::string& flight_csv, con
     }
     const double deg = M_PI / 180.0;
     std::vector<StillRecord> out;
+    double t0 = 0.0;
     std::string line;
     std::getline(in, line);   // header
     while (std::getline(in, line)) {
@@ -270,6 +271,10 @@ std::vector<StillRecord> loadStillSensorTrack(const std::string& flight_csv, con
         r.s.omega_rad = std::stod(f[6]) * deg;
         r.s.kappa_rad = std::stod(f[7]) * deg;
         r.s.heading_rad = std::stod(f[8]) * deg;
+        const double t = parseIsoTimestamp(f[2]);
+        if (t < 0) throw std::runtime_error("loadStillSensorTrack: bad timestamp '" + f[2] + "'");
+        if (out.empty()) t0 = t;
+        r.s.time_s = t - t0;
         out.push_back(std::move(r));
     }
     if (out.empty()) throw std::runtime_error("loadStillSensorTrack: no rows in " + flight_csv);

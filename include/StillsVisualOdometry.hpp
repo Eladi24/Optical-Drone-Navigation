@@ -14,6 +14,11 @@
 // Declared causal deviation: before the FIRST ok pair Python's prior is the whole-flight median ok step (future data);
 // here it is a ZERO step with the vo_fail variance (platform-agnostic: steps are ~80 m/still on UAV-VisLoc, ~3.4 m on
 // AerialVL). The Python reference has the same option (predict_steps(..., causal_fallback=True)).
+// Blind-start bound (2026-12-14, INVESTIGATION_LOG "VO drift vs KF-VO covariance"): those zero steps used to add only
+// s0_fail^2 of variance per step, so P claimed ~45 m while flight 08 flew 9.3 km over open water. Until the first ok
+// pair, a zero step's variance is now max(vo_fail variance, v_max^2/4 (T_to^2 - T_from^2)), T = seconds since the
+// first still: the steps telescope to (v_max T)^2 / 4, the per-axis variance of a uniform disc of radius v_max T
+// (unknown but speed-bounded, possibly straight-line, motion). Mirrors causal_fusion_compare.step_var (BLIND_VMAX).
 // No GNSS input: altitude (AGL), attitude (Omega, Kappa) and compass (Phi1) are the platform's own sensors.
 #include <opencv2/core.hpp>
 #include <opencv2/features2d.hpp>
@@ -47,6 +52,7 @@ constexpr double kRatio      = 0.8;
 constexpr double kRansacPx   = 3.0;   // at 1/4 resolution
 constexpr int    kMinInliers = 30;
 constexpr int    kPriorWindow = 5;    // predict_steps: median of the last 5 ok step lengths
+constexpr double kBlindMaxSpeed = 30.0;   // m/s, platform speed bound for the blind-start variance (fixed, not tuned)
 
 // Full-res BGR or grey frame -> the 1/4-res grey image the VO runs on (INTER_AREA; the live-loop input).
 cv::Mat reduceFrame(const cv::Mat& frame);
@@ -69,6 +75,7 @@ struct VoCalibration {
     double k_ok = 0, s0_ok = 0;          // noise_model.json vo_ok
     double k_fail = 0, s0_fail = 0;      // noise_model.json vo_fail
     double sigma_a = 0;                  // noise_model.json sigma_a (KF-VO anchor noise, m per axis)
+    double blind_vmax = stillsvo::kBlindMaxSpeed;   // blind-start bound speed, m/s; 0 = off (DRONENAV_NO_BLIND_BOUND)
     // Reads both JSON files (cv::FileStorage). Throws std::runtime_error if either is missing or malformed.
     static VoCalibration load(const std::string& calib_json, const std::string& noise_json);
 };
@@ -82,6 +89,8 @@ public:
 private:
     VoCalibration cal_;
     std::deque<double> last_ok_len_;
+    bool have_t0_ = false;
+    double t0_ = 0;   // capture time of the first still seen (the blind-start clock's origin)
 };
 
 // Writes the Python stills_vo CSV schema (From_Num,To_Num,Matches,Inliers,Disp_X_Px,Disp_Y_Px,Rot_Deg,Scale,Ok plus the

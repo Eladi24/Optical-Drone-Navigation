@@ -718,6 +718,10 @@ void runDatasetPipelineForSample(const DatasetSampleConfig& cfg,
             live_vo->track = loadStillSensorTrack(cfg.telemetry_csv, "CSV Files/agl_" + cfg.sample_name + ".csv");
             live_vo->image_dir = cfg.image_dir;
             live_vo->cal = VoCalibration::load(calib, noise);
+            if (std::getenv("DRONENAV_NO_BLIND_BOUND")) {   // 2026-12-14 blind-start variance bound (StillsVisualOdometry.hpp)
+                live_vo->cal.blind_vmax = 0.0;
+                std::cout << "  Blind-start VO variance bound OFF (DRONENAV_NO_BLIND_BOUND)" << std::endl;
+            }
             live_vo->params.sigma_a = live_vo->cal.sigma_a;
             live_vo->params.half_m = cfg.consensus_half_m;
             live_vo->pair_log_csv = "CSV Files/stills_vo_live_" + cfg.sample_name + ".csv";
@@ -770,6 +774,7 @@ static void printActiveSwitches()
         {"DRONENAV_VO",                 "live stills VO for dataset samples, else CSV Files/vo_replay_<sample>.csv"},
         {"DRONENAV_RECENTRE",           "1 re-centring pass where supported (XFeat/ORB split_*)"},
         {"DRONENAV_NO_RECENTRE",        "re-centring on"},
+        {"DRONENAV_NO_BLIND_BOUND",     "blind-start VO variance bound on (30 m/s until the first ok VO pair)"},
         {"DRONENAV_NO_FOOTPRINT_CROPS", "footprint-matched crops below 225 m footprint"},
         {"DRONENAV_NO_HEADING_PREWARP", "compass pre-warp on (dataset pipeline)"},
         {"DRONENAV_SAVE_VIDEO",         "no output videos"},

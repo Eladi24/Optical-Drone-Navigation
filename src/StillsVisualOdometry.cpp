@@ -105,6 +105,8 @@ VoCalibration VoCalibration::load(const std::string& calib_json, const std::stri
 
 VoStep VoStepModel::step(const StillSensors& from, const StillSensors& to, const VoPair& pair, double width_px)
 {
+    if (!have_t0_) { t0_ = from.time_s; have_t0_ = true; }
+    const bool blind = !pair.ok && last_ok_len_.empty();   // before the first ok pair: a zero step
     double F, R;
     if (pair.ok) {
         // design(): [alt_i dx/W, alt_i dy/W, d(alt tan Omega), d(alt tan Kappa)] @ W
@@ -134,6 +136,10 @@ VoStep VoStepModel::step(const StillSensors& from, const StillSensors& to, const
     const double u = std::hypot(s.dE, s.dN);
     s.var = pair.ok ? (cal_.k_ok * u) * (cal_.k_ok * u) + cal_.s0_ok * cal_.s0_ok
                     : (cal_.k_fail * u) * (cal_.k_fail * u) + cal_.s0_fail * cal_.s0_fail;
+    if (blind && cal_.blind_vmax > 0) {   // see the header: blind-start bound
+        const double t1 = from.time_s - t0_, t2 = to.time_s - t0_;
+        s.var = std::max(s.var, cal_.blind_vmax * cal_.blind_vmax / 4.0 * (t2 * t2 - t1 * t1));
+    }
     return s;
 }
 
