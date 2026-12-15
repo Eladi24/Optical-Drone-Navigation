@@ -1,0 +1,15 @@
+{
+  "sA": 0.0764910325032835,
+  "sBC": 0.22304491354397582,
+  "q": 1.0253900171437048e-21,
+  "units": "rad, rad, rad^2 per m",
+  "flights": [
+    "01",
+    "03",
+    "04",
+    "06",
+    "08",
+    "10"
+  ],
+  "note": "kfvo_deviation_v3.py --export-live, 2026-12-15; read by the C++ live KF-VO"
+}

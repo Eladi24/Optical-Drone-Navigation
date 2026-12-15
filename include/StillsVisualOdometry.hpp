@@ -80,6 +80,12 @@ struct VoCalibration {
     static VoCalibration load(const std::string& calib_json, const std::string& noise_json);
 };
 
+// KF-VO compass-deviation priors (VoReplayParams::dev_*) from Images/causal_fusion/heading_deviation_live.json (written
+// by scripts/kfvo_deviation_v3.py --export-live; rad, rad, rad^2/m). Throws if missing or malformed.
+void loadCompassDeviation(const std::string& json, VoReplayParams& params);
+// True when every still carries the same compass heading, i.e. a placeholder (AerialVL: 90 deg), not a compass.
+bool headingIsConstant(const std::vector<StillRecord>& track);
+
 class VoStepModel {
 public:
     explicit VoStepModel(const VoCalibration& cal) : cal_(cal) {}

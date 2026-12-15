@@ -48,11 +48,24 @@ VoReplay VoReplay::load(const std::string& path)
 // ---------------------------------------------------------------- filter
 VoKalmanFilter::VoKalmanFilter(const VoReplayParams& params) : prm_(params) {}
 
-void VoKalmanFilter::initialize(double e, double n)
+void VoKalmanFilter::resetPosition(double e, double n)
 {
     const double sa2 = prm_.sigma_a * prm_.sigma_a;
     x_[0] = e; x_[1] = n;
-    P_[0][0] = sa2; P_[0][1] = 0; P_[1][0] = 0; P_[1][1] = sa2;
+    for (int r = 0; r < 2; ++r)
+        for (int c = 0; c < kN; ++c) P_[r][c] = P_[c][r] = 0.0;
+    P_[0][0] = P_[1][1] = sa2;
+}
+
+void VoKalmanFilter::initialize(double e, double n)
+{
+    for (int r = 0; r < kN; ++r) {
+        x_[r] = 0.0;
+        for (int c = 0; c < kN; ++c) P_[r][c] = 0.0;
+    }
+    P_[2][2] = prm_.dev_sd_a * prm_.dev_sd_a;
+    P_[3][3] = P_[4][4] = prm_.dev_sd_bc * prm_.dev_sd_bc;
+    resetPosition(e, n);
     initialized_ = true;
 }
 
@@ -152,7 +165,31 @@ VoKalmanFilter::Result VoKalmanFilter::advance(const VoStep* step, bool has_anch
         pe_.push_back(pe_.back() + step->dE);
         pn_.push_back(pn_.back() + step->dN);
         path_s_.push_back(path_s_.back() + std::hypot(step->dE, step->dN));
-        x_[0] += step->dE; x_[1] += step->dN;
+        double uE = step->dE, uN = step->dN;
+        if (prm_.deviationOn()) {
+            if (!std::isfinite(step->heading))
+                throw std::runtime_error("VoKalmanFilter: compass deviation is on but the VO step has no heading");
+            const double b[3] = {1.0, std::sin(step->heading), std::cos(step->heading)};
+            const double beta = b[0] * x_[2] + b[1] * x_[3] + b[2] * x_[4];
+            uE = std::cos(beta) * step->dE - std::sin(beta) * step->dN;
+            uN = std::sin(beta) * step->dE + std::cos(beta) * step->dN;
+            // P = F P F' with F = I + [d(Ru)/dbeta b'] in the position rows, d(Ru)/dbeta = (-uN, uE)
+            const double J[2] = {-uN, uE};
+            double FP[kN][kN];
+            for (int r = 0; r < kN; ++r)
+                for (int c = 0; c < kN; ++c) {
+                    FP[r][c] = P_[r][c];
+                    if (r < 2) for (int k = 0; k < 3; ++k) FP[r][c] += J[r] * b[k] * P_[2 + k][c];
+                }
+            for (int r = 0; r < kN; ++r)
+                for (int c = 0; c < kN; ++c) {
+                    P_[r][c] = FP[r][c];
+                    if (c < 2) for (int k = 0; k < 3; ++k) P_[r][c] += FP[r][2 + k] * J[c] * b[k];
+                }
+            const double q = prm_.dev_q * std::hypot(step->dE, step->dN);
+            for (int k = 2; k < kN; ++k) P_[k][k] += q;
+        }
+        x_[0] += uE; x_[1] += uN;
         P_[0][0] += step->var; P_[1][1] += step->var;
     }
     Result r;
@@ -173,22 +210,22 @@ VoKalmanFilter::Result VoKalmanFilter::advance(const VoStep* step, bool has_anch
                 double ce, cn;
                 if (consensusAtLatest(ce, cn)) {
                     if (std::hypot(ce - x_[0], cn - x_[1]) > prm_.r_agree) {
-                        x_[0] = ce; x_[1] = cn;
-                        P_[0][0] = sa2; P_[0][1] = 0; P_[1][0] = 0; P_[1][1] = sa2;
+                        resetPosition(ce, cn);
                         r.reset = true;
                     }
                     consec_ = 0;
                 }
             }
         } else {
-            // K = P S^-1 ; x += K r ; P = (I - K) P
-            const double k00 = P_[0][0] * i00 + P_[0][1] * i10, k01 = P_[0][0] * i01 + P_[0][1] * i11;
-            const double k10 = P_[1][0] * i00 + P_[1][1] * i10, k11 = P_[1][0] * i01 + P_[1][1] * i11;
-            x_[0] += k00 * re + k01 * rn;
-            x_[1] += k10 * re + k11 * rn;
-            const double p00 = (1 - k00) * P_[0][0] - k01 * P_[1][0], p01 = (1 - k00) * P_[0][1] - k01 * P_[1][1];
-            const double p10 = -k10 * P_[0][0] + (1 - k11) * P_[1][0], p11 = -k10 * P_[0][1] + (1 - k11) * P_[1][1];
-            P_[0][0] = p00; P_[0][1] = p01; P_[1][0] = p10; P_[1][1] = p11;
+            // K = P H' S^-1 ; x += K r ; P -= K (H P)   (H picks the position)
+            double HP[2][kN];
+            for (int c = 0; c < kN; ++c) { HP[0][c] = P_[0][c]; HP[1][c] = P_[1][c]; }
+            for (int row = 0; row < kN; ++row) {
+                const double pe = P_[row][0], pn = P_[row][1];
+                const double k0 = pe * i00 + pn * i10, k1 = pe * i01 + pn * i11;
+                x_[row] += k0 * re + k1 * rn;
+                for (int c = 0; c < kN; ++c) P_[row][c] -= k0 * HP[0][c] + k1 * HP[1][c];
+            }
             consec_ = 0;
         }
     }

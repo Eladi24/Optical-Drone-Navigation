@@ -416,6 +416,7 @@ void processVideoNavigation(
                 kfvo->initialize(0.0, 0.0);
             }
             algorithm_name += use_live ? "_kfvo_lvo" : "_kfvo";
+            if (use_live && live_vo->params.deviationOn()) algorithm_name += "_dev";   // compass deviation (v3)
             if (use_live)
                 std::cout << "   Live filter: KF-VO with LIVE stills VO (pair log " << live_vo->pair_log_csv
                           << "), output name " << algorithm_name << std::endl;

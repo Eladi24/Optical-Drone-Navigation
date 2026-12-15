@@ -99,3 +99,76 @@ TEST(VoKalman, ReplayFileRoundTrip)
     }
     EXPECT_THROW(VoReplay::load("bad.csv"), std::runtime_error);
 }
+
+// Compass-deviation states (v3, 2026-12-15): beta(h) = A + B sin h + C cos h learned from the anchors.
+namespace {
+VoKalmanFilter::Result runDeviation(VoKalmanFilter& kf, VoKalmanFilter::Result* at6)
+{
+    // 6 stills at compass 160 deg, then 6 at -30 deg, 80 m steps along the heading.
+    struct A { int i; double e, n; };
+    const A anchors[] = {{2, 29.83, -155.215}, {4, 53.66, -313.431}, {5, 53.575, -392.539}, {8, -12.744, -339.518},
+                         {10, -102.977, -207.39}};
+    VoKalmanFilter::Result r;
+    for (int i = 0; i < 12; ++i) {
+        const double h = (i - 1 < 6 ? 160.0 : -30.0) * M_PI / 180.0;
+        const VoStep s{80.0 * std::sin(h), 80.0 * std::cos(h), 150.0, h};
+        const A* a = nullptr;
+        for (const A& x : anchors) if (x.i == i) a = &x;
+        r = kf.advance(i ? &s : nullptr, a != nullptr, a ? a->e : 0, a ? a->n : 0, 100);
+        if (i == 6 && at6) *at6 = r;
+    }
+    return r;
+}
+VoReplayParams deviationParams()
+{
+    VoReplayParams p = params();
+    p.dev_sd_a = 4.0 * M_PI / 180.0; p.dev_sd_bc = 12.0 * M_PI / 180.0; p.dev_q = 1e-7;
+    return p;
+}
+}  // namespace
+
+TEST(VoKalman, CompassDeviationMatchesPythonReference)
+{
+    // Expected values from scripts/kfvo_deviation_v3.py run_v3 on the same steps and anchors.
+    VoKalmanFilter kf(deviationParams());
+    kf.initialize(0, 0);
+    VoKalmanFilter::Result r6;
+    const auto r = runDeviation(kf, &r6);
+    EXPECT_NEAR(r6.e, 76.84766865346897, 1e-6);
+    EXPECT_NEAR(r6.n, -471.4905568036456, 1e-6);
+    EXPECT_NEAR(r.e, -151.47433832680446, 1e-6);
+    EXPECT_NEAR(r.n, -143.76385616055805, 1e-6);
+    const auto abc = kf.deviation();
+    EXPECT_NEAR(abc[0], -0.026665101826040975, 1e-9);
+    EXPECT_NEAR(abc[1], -0.03552432764959401, 1e-9);
+    EXPECT_NEAR(abc[2], 0.12541366721631445, 1e-9);
+}
+
+TEST(VoKalman, CompassDeviationOffIgnoresHeadingAndOnRequiresIt)
+{
+    VoKalmanFilter off(params());
+    off.initialize(0, 0);
+    off.advance(nullptr, false, 0, 0, 0);
+    const VoStep no_heading{10.0, 0.0, 4.0};
+    EXPECT_NEAR(off.advance(&no_heading, false, 0, 0, 0).e, 10.0, 1e-12);
+    VoKalmanFilter on(deviationParams());
+    on.initialize(0, 0);
+    on.advance(nullptr, false, 0, 0, 0);
+    EXPECT_THROW(on.advance(&no_heading, false, 0, 0, 0), std::runtime_error);   // replayed steps carry no heading
+}
+
+TEST(VoKalman, ResetKeepsLearnedDeviation)
+{
+    VoKalmanFilter kf(deviationParams());
+    kf.initialize(0, 0);
+    runDeviation(kf, nullptr);
+    const auto before = kf.deviation();
+    const double h = -30.0 * M_PI / 180.0;
+    const VoStep s{80.0 * std::sin(h), 80.0 * std::cos(h), 150.0, h};
+    bool reset = false;
+    for (int i = 1; i <= 6 && !reset; ++i)   // anchors follow the odometry 3 km away: rejected, then consensus reset
+        reset = kf.advance(&s, true, 3000.0 + s.dE * i, 3000.0 + s.dN * i, 100).reset;
+    ASSERT_TRUE(reset);
+    const auto after = kf.deviation();
+    for (int k = 0; k < 3; ++k) EXPECT_DOUBLE_EQ(after[k], before[k]);
+}

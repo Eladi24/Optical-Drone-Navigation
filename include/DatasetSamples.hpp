@@ -43,6 +43,10 @@ struct DatasetSampleConfig {
     // < 0 -> +-10 stills (UAV-VisLoc, ~3 s capture); >= 0 -> metres of odometry path either side (AerialVL 2 Hz: 870 m,
     // the distance +-10 stills span on UAV-VisLoc -- CLAUDE.md "Distances, not frame counts").
     double consensus_half_m = -1.0;
+
+    // false = the telemetry heading is a placeholder (AerialVL) or camera-derived, not a compass: the KF-VO
+    // compass-deviation states (2026-12-15) must stay off.
+    bool has_compass = true;
 };
 
 // Flight 03 (Taizhou-1): re-enabled as part of STRATEGY.md Phase 0's dev
@@ -299,7 +303,7 @@ inline std::vector<DatasetSampleConfig> getDatasetSamples() {
         "Datasets/aerialvl_coordinates_range.csv",
         "aerialvl_large",
         "Videos/dataset_uavvisloc_av2.avi",
-        /*consensus_half_m=*/870.0,
+        /*consensus_half_m=*/870.0, /*has_compass=*/false,
     });
     samples.push_back({
         "uavvisloc_av1", "uavvisloc",
@@ -309,7 +313,7 @@ inline std::vector<DatasetSampleConfig> getDatasetSamples() {
         "Datasets/aerialvl_coordinates_range.csv",
         "aerialvl_large",
         "Videos/dataset_uavvisloc_av1.avi",
-        /*consensus_half_m=*/870.0,
+        /*consensus_half_m=*/870.0, /*has_compass=*/false,
     });
     // av3/av4 (2026-11-24): FRESH test sequences from parts 019-021, never seen by any design decision. Same adapter
     // and conventions as av1/av2. av3 = short_trajtr/2023-03-11-11-48-35 (midday, another day; 921 of 922 frames, one
@@ -322,7 +326,7 @@ inline std::vector<DatasetSampleConfig> getDatasetSamples() {
         "Datasets/aerialvl_coordinates_range.csv",
         "aerialvl_large",
         "Videos/dataset_uavvisloc_av3.avi",
-        /*consensus_half_m=*/870.0,
+        /*consensus_half_m=*/870.0, /*has_compass=*/false,
     });
     samples.push_back({
         "uavvisloc_av4", "uavvisloc",
@@ -332,7 +336,7 @@ inline std::vector<DatasetSampleConfig> getDatasetSamples() {
         "Datasets/aerialvl_coordinates_range.csv",
         "aerialvl_large",
         "Videos/dataset_uavvisloc_av4.avi",
-        /*consensus_half_m=*/870.0,
+        /*consensus_half_m=*/870.0, /*has_compass=*/false,
     });
     // av5/av6 (2026-12-01): FRESH, SEALED test sequences (pre-registered sqrtP uncertainty re-test, commit ff82a06; no
     // design decision may use them). av5 = long_trajtr/2023-03-18-12-18-25 (midday, 1170 frames, 4.4 km), av6 =
@@ -346,7 +350,7 @@ inline std::vector<DatasetSampleConfig> getDatasetSamples() {
         "Datasets/aerialvl_coordinates_range.csv",
         "aerialvl_large",
         "Videos/dataset_uavvisloc_av5.avi",
-        /*consensus_half_m=*/870.0,
+        /*consensus_half_m=*/870.0, /*has_compass=*/false,
     });
     samples.push_back({
         "uavvisloc_av6", "uavvisloc",
@@ -356,7 +360,7 @@ inline std::vector<DatasetSampleConfig> getDatasetSamples() {
         "Datasets/aerialvl_coordinates_range.csv",
         "aerialvl_large",
         "Videos/dataset_uavvisloc_av6.avi",
-        /*consensus_half_m=*/870.0,
+        /*consensus_half_m=*/870.0, /*has_compass=*/false,
     });
     // Heading-tracked variants (2026-11-26, INVESTIGATION_LOG "AerialVL Heading Sign Sweep" + pre-registration):
     // same images and video cache as the base sequence, but Phi1 from the camera-only VO turns
@@ -370,7 +374,7 @@ inline std::vector<DatasetSampleConfig> getDatasetSamples() {
         "Datasets/aerialvl_coordinates_range.csv",
         "aerialvl_large",
         "Videos/dataset_uavvisloc_av2.avi",
-        /*consensus_half_m=*/870.0,
+        /*consensus_half_m=*/870.0, /*has_compass=*/false,
     });
 
     return samples;

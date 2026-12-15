@@ -194,3 +194,36 @@ TEST(StillsVo, CalibrationLoadsJsonAndRefusesMissingFiles)
     EXPECT_DOUBLE_EQ(c.s0_fail, 3.6);
     EXPECT_THROW(VoCalibration::load("missing.json", "noise.json"), std::runtime_error);
 }
+
+// Compass deviation (2026-12-15): AerialVL telemetry holds a constant 90 deg placeholder. Learning a "compass" error from
+// it would be silently wrong, so Main refuses has_compass on such a track.
+TEST(StillsVo, PlaceholderHeadingIsNotACompass)
+{
+    std::vector<StillRecord> track(3);
+    for (auto& r : track) r.s.heading_rad = M_PI / 2;
+    EXPECT_TRUE(headingIsConstant(track));
+    track[2].s.heading_rad += 0.01;
+    EXPECT_FALSE(headingIsConstant(track));
+}
+
+TEST(StillsVo, StepCarriesTheFromStillHeading)
+{
+    VoStepModel m(designCalibration());
+    StillSensors a = sens(400, 0, 0, 0), b = sens(400, 0, 0, 0);
+    a.heading_rad = 0.5; b.heading_rad = 2.5;
+    EXPECT_DOUBLE_EQ(m.step(a, b, VoPair{}, 2560).heading, 0.5);
+}
+
+TEST(StillsVo, CompassDeviationParametersLoadOrThrow)
+{
+    testutil::ScopedTempCwd tmp;
+    { std::ofstream f("d.json"); f << "{\"sA\": 0.07, \"sBC\": 0.22, \"q\": 1e-21}"; }
+    VoReplayParams p;
+    EXPECT_FALSE(p.deviationOn());
+    loadCompassDeviation("d.json", p);
+    EXPECT_TRUE(p.deviationOn());
+    EXPECT_DOUBLE_EQ(p.dev_sd_bc, 0.22);
+    { std::ofstream f("bad.json"); f << "{\"sA\": 0.07}"; }
+    EXPECT_THROW(loadCompassDeviation("bad.json", p), std::runtime_error);
+    EXPECT_THROW(loadCompassDeviation("missing.json", p), std::runtime_error);
+}

@@ -724,6 +724,18 @@ void runDatasetPipelineForSample(const DatasetSampleConfig& cfg,
             }
             live_vo->params.sigma_a = live_vo->cal.sigma_a;
             live_vo->params.half_m = cfg.consensus_half_m;
+            // Heading-dependent compass deviation states (v3, 2026-12-15): OPT-IN, flights with a real compass only. Its
+            // pre-registered pass used pre-re-centring anchors; on current ones flight 10 got 48% worse (INVESTIGATION_LOG).
+            const bool want_deviation = std::getenv("DRONENAV_COMPASS_DEVIATION") != nullptr;
+            if (cfg.has_compass && headingIsConstant(live_vo->track))
+                throw std::runtime_error(cfg.sample_name + ": has_compass is set but every heading is identical");
+            if (want_deviation && !cfg.has_compass)
+                throw std::runtime_error("DRONENAV_COMPASS_DEVIATION is set but " + cfg.sample_name + " has no compass");
+            if (want_deviation) {
+                loadCompassDeviation("Images/causal_fusion/heading_deviation_live.json", live_vo->params);
+                std::cout << "  KF-VO compass deviation ON: prior sd A " << live_vo->params.dev_sd_a * 180.0 / M_PI
+                          << " deg, B/C " << live_vo->params.dev_sd_bc * 180.0 / M_PI << " deg" << std::endl;
+            }
             live_vo->pair_log_csv = "CSV Files/stills_vo_live_" + cfg.sample_name + ".csv";
             std::cout << "  Live stills VO available: " << live_vo->track.size() << " stills, consensus window "
                       << (cfg.consensus_half_m >= 0 ? std::to_string(cfg.consensus_half_m) + " m"
@@ -775,6 +787,7 @@ static void printActiveSwitches()
         {"DRONENAV_RECENTRE",           "1 re-centring pass where supported (XFeat/ORB split_*)"},
         {"DRONENAV_NO_RECENTRE",        "re-centring on"},
         {"DRONENAV_NO_BLIND_BOUND",     "blind-start VO variance bound on (30 m/s until the first ok VO pair)"},
+        {"DRONENAV_COMPASS_DEVIATION",  "KF-VO compass-deviation states off (v3, experimental)"},
         {"DRONENAV_NO_FOOTPRINT_CROPS", "footprint-matched crops below 225 m footprint"},
         {"DRONENAV_NO_HEADING_PREWARP", "compass pre-warp on (dataset pipeline)"},
         {"DRONENAV_SAVE_VIDEO",         "no output videos"},

@@ -103,6 +103,26 @@ VoCalibration VoCalibration::load(const std::string& calib_json, const std::stri
     return c;
 }
 
+void loadCompassDeviation(const std::string& json, VoReplayParams& params)
+{
+    cv::FileStorage f(json, cv::FileStorage::READ | cv::FileStorage::FORMAT_JSON);
+    if (!f.isOpened()) throw std::runtime_error("loadCompassDeviation: cannot open " + json);
+    if (f["sA"].empty() || f["sBC"].empty() || f["q"].empty())
+        throw std::runtime_error("loadCompassDeviation: " + json + " lacks sA/sBC/q");
+    params.dev_sd_a = static_cast<double>(f["sA"]);
+    params.dev_sd_bc = static_cast<double>(f["sBC"]);
+    params.dev_q = static_cast<double>(f["q"]);
+    if (!(params.dev_sd_a > 0) || !(params.dev_sd_bc > 0) || !(params.dev_q >= 0) || params.dev_sd_bc > M_PI / 2)
+        throw std::runtime_error("loadCompassDeviation: bad values in " + json);
+}
+
+bool headingIsConstant(const std::vector<StillRecord>& track)
+{
+    for (const StillRecord& r : track)
+        if (std::abs(r.s.heading_rad - track.front().s.heading_rad) > 1e-6) return false;
+    return true;
+}
+
 VoStep VoStepModel::step(const StillSensors& from, const StillSensors& to, const VoPair& pair, double width_px)
 {
     if (!have_t0_) { t0_ = from.time_s; have_t0_ = true; }
@@ -133,6 +153,7 @@ VoStep VoStepModel::step(const StillSensors& from, const StillSensors& to, const
     VoStep s;
     s.dE = F * std::sin(h) + R * std::cos(h);
     s.dN = F * std::cos(h) - R * std::sin(h);
+    s.heading = h;
     const double u = std::hypot(s.dE, s.dN);
     s.var = pair.ok ? (cal_.k_ok * u) * (cal_.k_ok * u) + cal_.s0_ok * cal_.s0_ok
                     : (cal_.k_fail * u) * (cal_.k_fail * u) + cal_.s0_fail * cal_.s0_fail;
