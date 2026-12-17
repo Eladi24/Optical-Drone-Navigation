@@ -362,6 +362,30 @@ inline std::vector<DatasetSampleConfig> getDatasetSamples() {
         "Videos/dataset_uavvisloc_av6.avi",
         /*consensus_half_m=*/870.0, /*has_compass=*/false,
     });
+    // av7/av8 (2026-12-17): the Phase 4 EXIT TEST pair (pre-registered in INVESTIGATION_LOG "Pre-registration: (c) step 2"
+    // + the exit-test entry; sealed from download until the user opened it 2026-12-17; one look). av7 =
+    // short_trajtr/2023-03-18-16-43-16 (late afternoon, 1205 frames), av8 = long_trajtr/2023-03-18-12-47-05 (midday,
+    // 1385 frames). Same adapter and conventions as av1-av6.
+    samples.push_back({
+        "uavvisloc_av7", "uavvisloc",
+        "Datasets/UAV_VisLoc_dataset/av7/drone", "av7", 1205,
+        "Datasets/UAV_VisLoc_dataset/av7/av7.csv",
+        "Images/map_clean_aerialvl_large.png",
+        "Datasets/aerialvl_coordinates_range.csv",
+        "aerialvl_large",
+        "Videos/dataset_uavvisloc_av7.avi",
+        /*consensus_half_m=*/870.0, /*has_compass=*/false,
+    });
+    samples.push_back({
+        "uavvisloc_av8", "uavvisloc",
+        "Datasets/UAV_VisLoc_dataset/av8/drone", "av8", 1385,
+        "Datasets/UAV_VisLoc_dataset/av8/av8.csv",
+        "Images/map_clean_aerialvl_large.png",
+        "Datasets/aerialvl_coordinates_range.csv",
+        "aerialvl_large",
+        "Videos/dataset_uavvisloc_av8.avi",
+        /*consensus_half_m=*/870.0, /*has_compass=*/false,
+    });
     // Heading-tracked variants (2026-11-26, INVESTIGATION_LOG "AerialVL Heading Sign Sweep" + pre-registration):
     // same images and video cache as the base sequence, but Phi1 from the camera-only VO turns
     // (scripts/prepare_aerialvl.py heading-track) instead of the constant 90. Separate sample names so no baseline

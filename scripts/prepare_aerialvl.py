@@ -54,7 +54,10 @@ SEQS = {"av1": "long_trajtr/2023-03-16-18-04-01", "av2": "short_trajtr/2023-03-1
         "av3": "short_trajtr/2023-03-11-11-48-35", "av4": "short_trajtr/2023-03-16-16-58-43",
         # 2026-12-01 fresh, sealed test (parts 002-004 + 021-023; scripts/extract_aerialvl_parts.py has the full index):
         # midday and late afternoon on av2's day, routes not flown by av1-av4 in full.
-        "av5": "long_trajtr/2023-03-18-12-18-25", "av6": "short_trajtr/2023-03-18-16-30-27"}
+        "av5": "long_trajtr/2023-03-18-12-18-25", "av6": "short_trajtr/2023-03-18-16-30-27",
+        # 2026-12-17 Phase 4 EXIT TEST pair (sealed since download 2026-12-14/15; opened by user approval 2026-12-17):
+        # av7 = late afternoon, av8 = midday, both on av2's day.
+        "av7": "short_trajtr/2023-03-18-16-43-16", "av8": "long_trajtr/2023-03-18-12-47-05"}
 HFOV_DEG = 51.5           # CameraModel::kUavVisLocHfovDeg -- the frozen constant
 M_LAT = 111320.0
 HEADER = ["num", "filename", "date", "lat", "lon", "height", "Omega", "Kappa", "Phi1", "Phi2"]
