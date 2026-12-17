@@ -6,7 +6,11 @@
 #include "test_helpers.hpp"
 #include <gtest/gtest.h>
 #include <cmath>
+#include <algorithm>
 #include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
 
 namespace {
 VoReplayParams params(double half_m = -1.0)
@@ -23,16 +27,16 @@ TEST(VoKalman, DecoyRejectedCorrectAnchorFused)
     VoKalmanFilter kf(params());
     kf.initialize(0, 0);
     const VoStep s{10.0, 0.0, 4.0};
-    auto r0 = kf.advance(nullptr, false, 0, 0, 0);
+    auto r0 = kf.advance(nullptr, false, 0, 0, 0, 0);
     EXPECT_DOUBLE_EQ(r0.e, 0.0);
-    auto r1 = kf.advance(&s, true, 1800.0, 900.0, 200);   // 2 km decoy, high inliers: must be rejected
+    auto r1 = kf.advance(&s, true, 1800.0, 900.0, 200, 0);   // 2 km decoy, high inliers: must be rejected
     EXPECT_TRUE(r1.rejected);
     EXPECT_NEAR(r1.e, 10.0, 1e-9);                         // odometry only
-    auto r2 = kf.advance(&s, true, 25.0, 5.0, 200);       // correct anchor: fused, pulls toward it
+    auto r2 = kf.advance(&s, true, 25.0, 5.0, 200, 0);       // correct anchor: fused, pulls toward it
     EXPECT_FALSE(r2.rejected);
     EXPECT_GT(r2.e, 20.0);
     EXPECT_LT(r2.e, 25.0);
-    auto r3 = kf.advance(&s, true, 30.0, 0.0, 15);        // below min_inliers: ignored entirely
+    auto r3 = kf.advance(&s, true, 30.0, 0.0, 15, 0);        // below min_inliers: ignored entirely
     EXPECT_FALSE(r3.had_anchor);
 }
 
@@ -46,8 +50,8 @@ TEST(VoKalman, ConsensusMatchesPythonReference)
         VoKalmanFilter kf(params(variant == 0 ? -1.0 : 30.0));
         kf.initialize(0, 0);
         const VoStep s{10.0, 0.0, 4.0};
-        kf.advance(nullptr, false, 0, 0, 0);
-        for (int i = 1; i <= 5; ++i) kf.advance(&s, true, A[i - 1][0], A[i - 1][1], 100);
+        kf.advance(nullptr, false, 0, 0, 0, 0);
+        for (int i = 1; i <= 5; ++i) kf.advance(&s, true, A[i - 1][0], A[i - 1][1], 100, 0);
         double ce = 0, cn = 0;
         ASSERT_TRUE(kf.consensusAtLatest(ce, cn));
         EXPECT_NEAR(ce, expect[variant][0], 1e-6);
@@ -60,13 +64,13 @@ TEST(VoKalman, RecoversFromWrongStateViaConsensus)
     VoKalmanFilter kf(params());
     kf.initialize(5000.0, 5000.0);                         // lost: 7 km off
     const VoStep s{10.0, 0.0, 1.0};
-    kf.advance(nullptr, true, 0.0, 0.0, 100);
+    kf.advance(nullptr, true, 0.0, 0.0, 100, 0);
     bool reset = false;
-    for (int i = 1; i <= 4 && !reset; ++i) reset = kf.advance(&s, true, 10.0 * i, 0.0, 100).reset;
+    for (int i = 1; i <= 4 && !reset; ++i) reset = kf.advance(&s, true, 10.0 * i, 0.0, 100, 0).reset;
     EXPECT_TRUE(reset);
     double ce, cn;
     ASSERT_TRUE(kf.consensusAtLatest(ce, cn));
-    auto r = kf.advance(&s, true, 30.0, 0.0, 100);       // reset fired at still 2 (position 20); still 3 is at 30
+    auto r = kf.advance(&s, true, 30.0, 0.0, 100, 0);       // reset fired at still 2 (position 20); still 3 is at 30
     EXPECT_FALSE(r.rejected);
     EXPECT_NEAR(r.e, 30.0, 2.0);
     EXPECT_NEAR(r.n, 0.0, 2.0);
@@ -76,8 +80,8 @@ TEST(VoKalman, MissingStepThrows)
 {
     VoKalmanFilter kf(params());
     kf.initialize(0, 0);
-    kf.advance(nullptr, false, 0, 0, 0);
-    EXPECT_THROW(kf.advance(nullptr, false, 0, 0, 0), std::runtime_error);
+    kf.advance(nullptr, false, 0, 0, 0, 0);
+    EXPECT_THROW(kf.advance(nullptr, false, 0, 0, 0, 0), std::runtime_error);
 }
 
 TEST(VoKalman, ReplayFileRoundTrip)
@@ -114,7 +118,7 @@ VoKalmanFilter::Result runDeviation(VoKalmanFilter& kf, VoKalmanFilter::Result* 
         const VoStep s{80.0 * std::sin(h), 80.0 * std::cos(h), 150.0, h};
         const A* a = nullptr;
         for (const A& x : anchors) if (x.i == i) a = &x;
-        r = kf.advance(i ? &s : nullptr, a != nullptr, a ? a->e : 0, a ? a->n : 0, 100);
+        r = kf.advance(i ? &s : nullptr, a != nullptr, a ? a->e : 0, a ? a->n : 0, 100, 0);
         if (i == 6 && at6) *at6 = r;
     }
     return r;
@@ -148,13 +152,13 @@ TEST(VoKalman, CompassDeviationOffIgnoresHeadingAndOnRequiresIt)
 {
     VoKalmanFilter off(params());
     off.initialize(0, 0);
-    off.advance(nullptr, false, 0, 0, 0);
+    off.advance(nullptr, false, 0, 0, 0, 0);
     const VoStep no_heading{10.0, 0.0, 4.0};
-    EXPECT_NEAR(off.advance(&no_heading, false, 0, 0, 0).e, 10.0, 1e-12);
+    EXPECT_NEAR(off.advance(&no_heading, false, 0, 0, 0, 0).e, 10.0, 1e-12);
     VoKalmanFilter on(deviationParams());
     on.initialize(0, 0);
-    on.advance(nullptr, false, 0, 0, 0);
-    EXPECT_THROW(on.advance(&no_heading, false, 0, 0, 0), std::runtime_error);   // replayed steps carry no heading
+    on.advance(nullptr, false, 0, 0, 0, 0);
+    EXPECT_THROW(on.advance(&no_heading, false, 0, 0, 0, 0), std::runtime_error);   // replayed steps carry no heading
 }
 
 TEST(VoKalman, ResetKeepsLearnedDeviation)
@@ -167,8 +171,178 @@ TEST(VoKalman, ResetKeepsLearnedDeviation)
     const VoStep s{80.0 * std::sin(h), 80.0 * std::cos(h), 150.0, h};
     bool reset = false;
     for (int i = 1; i <= 6 && !reset; ++i)   // anchors follow the odometry 3 km away: rejected, then consensus reset
-        reset = kf.advance(&s, true, 3000.0 + s.dE * i, 3000.0 + s.dN * i, 100).reset;
+        reset = kf.advance(&s, true, 3000.0 + s.dE * i, 3000.0 + s.dN * i, 100, 0).reset;
     ASSERT_TRUE(reset);
     const auto after = kf.deviation();
     for (int k = 0; k < 3; ++k) EXPECT_DOUBLE_EQ(after[k], before[k]);
+}
+
+// ---------------------------------------------------------------- clear-evidence UNCERTAIN flag (2026-12-17)
+// Pins the C++ port of scripts/clear_evidence_flag_design.py (run_with_pc + flag), whose pre-registered design run
+// passed: Pc starts at P and grows like P, shrinks only on ACCEPTED CLEAR anchors (runner-up / inliers < 0.5) with the
+// gain the filter really applied, never on ambiguous or rejected ones, and a reset never restores confidence. The flag
+// is report-only (positions independent of it) and off with the compass deviation.
+namespace {
+double sq(double v) { return v * v; }
+const double kSa = 23.0, kSa2 = kSa * kSa;   // params().sigma_a
+}  // namespace
+
+TEST(VoKalmanFlag, StartsAtPAndGrowsLikeP)
+{
+    VoKalmanFilter kf(params());
+    kf.initialize(0, 0);
+    auto r0 = kf.advance(nullptr, false, 0, 0, 0, 0);
+    ASSERT_TRUE(r0.flag_on);
+    EXPECT_NEAR(r0.sqrt_p, kSa, 1e-12);
+    EXPECT_NEAR(r0.sqrt_pc, kSa, 1e-12);
+    const VoStep s{10.0, 0.0, 50.0};
+    auto r1 = kf.advance(&s, false, 0, 0, 0, 0);
+    EXPECT_NEAR(sq(r1.sqrt_pc), kSa2 + 50.0, 1e-9);
+    EXPECT_NEAR(sq(r1.sqrt_p), kSa2 + 50.0, 1e-9);
+}
+
+TEST(VoKalmanFlag, EqualsPWhenEveryAnchorIsClear)
+{
+    VoKalmanFilter kf(params());
+    kf.initialize(0, 0);
+    const VoStep s{10.0, 0.0, 40.0};
+    kf.advance(nullptr, false, 0, 0, 0, 0);
+    for (int i = 1; i <= 20; ++i) {
+        auto r = kf.advance(&s, i % 3 != 0, 10.0 * i + (i % 2 ? 4.0 : -3.0), (i % 2 ? -2.0 : 5.0), 100, 0);
+        ASSERT_FALSE(r.rejected);
+        EXPECT_NEAR(r.sqrt_pc, r.sqrt_p, 1e-9 * r.sqrt_p) << "still " << i;
+    }
+}
+
+TEST(VoKalmanFlag, AmbiguousAcceptedAnchorShrinksPButNotPc)
+{
+    VoKalmanFilter kf(params());
+    kf.initialize(0, 0);
+    kf.advance(nullptr, false, 0, 0, 0, 0);
+    const VoStep s{10.0, 0.0, 60.0};
+    auto r = kf.advance(&s, true, 12.0, 1.0, 100, 50);   // ratio exactly 0.5 = ambiguous (clear is strictly < 0.5)
+    ASSERT_FALSE(r.rejected);
+    EXPECT_LT(sq(r.sqrt_p), kSa2 + 60.0);                // P shrank
+    EXPECT_NEAR(sq(r.sqrt_pc), kSa2 + 60.0, 1e-9);       // Pc did not
+    r = kf.advance(&s, true, 21.0, 0.0, 100, 99);         // ratio 0.99: still ambiguous (int / int would say 0 = clear)
+    EXPECT_NEAR(sq(r.sqrt_pc), kSa2 + 120.0, 1e-9);
+}
+
+TEST(VoKalmanFlag, ClearAnchorUsesTheGainTheFilterApplied)
+{
+    VoKalmanFilter kf(params());
+    kf.initialize(0, 0);
+    kf.advance(nullptr, false, 0, 0, 0, 0);
+    const VoStep s{10.0, 0.0, 60.0};
+    VoKalmanFilter::Result r{};
+    for (int i = 1; i <= 4; ++i) r = kf.advance(&s, true, 10.0 * i, 0.0, 100, 80);   // ambiguous: P << Pc
+    ASSERT_GT(r.sqrt_pc, 2.0 * r.sqrt_p);
+    const double P = sq(r.sqrt_p) + 60.0, Pc = sq(r.sqrt_pc) + 60.0;   // after the next predict
+    const double k = P / (P + kSa2);
+    r = kf.advance(&s, true, 50.0, 0.0, 100, 49);         // ratio 0.49: clear
+    ASSERT_FALSE(r.rejected);
+    EXPECT_NEAR(sq(r.sqrt_pc), sq(1 - k) * Pc + sq(k) * kSa2, 1e-9);
+    EXPECT_NEAR(sq(r.sqrt_p), (1 - k) * P, 1e-9);
+}
+
+TEST(VoKalmanFlag, RejectedAnchorLeavesPcAndResetNeverRestoresConfidence)
+{
+    VoKalmanFilter kf(params());
+    kf.initialize(0, 0);
+    const VoStep s{80.0, 0.0, 150.0};
+    auto prev = kf.advance(nullptr, false, 0, 0, 0, 0);
+    bool reset = false;
+    for (int i = 1; i <= 6 && !reset; ++i) {   // anchors follow the odometry 3 km away: rejected, then consensus reset
+        auto r = kf.advance(&s, true, 3000.0 + s.dE * i, 3000.0, 100, 0);
+        const double pc_pred = sq(prev.sqrt_pc) + 150.0;
+        if (r.reset) {
+            reset = true;
+            EXPECT_NEAR(sq(r.sqrt_p), kSa2, 1e-9);
+            EXPECT_NEAR(sq(r.sqrt_pc), std::max(pc_pred, kSa2), 1e-9);
+        } else {
+            ASSERT_TRUE(r.rejected);
+            EXPECT_NEAR(sq(r.sqrt_pc), pc_pred, 1e-9);
+        }
+        prev = r;
+    }
+    ASSERT_TRUE(reset);
+}
+
+TEST(VoKalmanFlag, PositionsDoNotDependOnTheRunnerUp)
+{
+    VoKalmanFilter a(params()), b(params());
+    a.initialize(0, 0); b.initialize(0, 0);
+    a.advance(nullptr, false, 0, 0, 0, 0); b.advance(nullptr, false, 0, 0, 0, 0);
+    const VoStep s{10.0, 0.0, 40.0};
+    for (int i = 1; i <= 15; ++i) {
+        const double ze = 10.0 * i + 6.0 * std::sin(i), zn = 4.0 * std::cos(i);
+        auto ra = a.advance(&s, true, ze, zn, 100, 0), rb = b.advance(&s, true, ze, zn, 100, 100);
+        EXPECT_DOUBLE_EQ(ra.e, rb.e);
+        EXPECT_DOUBLE_EQ(ra.n, rb.n);
+        EXPECT_DOUBLE_EQ(ra.sqrt_p, rb.sqrt_p);
+    }
+}
+
+TEST(VoKalmanFlag, ThresholdAndR95)
+{
+    VoKalmanFilter kf(params());
+    kf.initialize(0, 0);
+    auto r = kf.advance(nullptr, false, 0, 0, 0, 0);
+    EXPECT_FALSE(r.uncertain);                            // sqrt(Pc) == sigma_a: not above it
+    EXPECT_NEAR(r.r95, std::sqrt(5.991 * 2.0 * kSa2), 1e-9);
+    const VoStep s{10.0, 0.0, 1.0};
+    r = kf.advance(&s, false, 0, 0, 0, 0);
+    EXPECT_TRUE(r.uncertain);                             // any growth without a clear anchor crosses sigma_a
+}
+
+TEST(VoKalmanFlag, OffWithCompassDeviation)
+{
+    VoKalmanFilter kf(deviationParams());
+    kf.initialize(0, 0);
+    auto r = kf.advance(nullptr, false, 0, 0, 0, 0);
+    EXPECT_FALSE(r.flag_on);
+    EXPECT_TRUE(std::isnan(r.sqrt_pc));
+    EXPECT_TRUE(std::isnan(r.r95));
+}
+
+TEST(VoKalmanFlag, MatchesThePythonDesignRunOnFlight10)
+{
+    // tests/fixtures/make_kfvo_flag_fixture.py: scripts/clear_evidence_flag_design.py on flight 10's own anchors,
+    // runner-ups and live VO steps (144 stills, 22 ambiguous anchors, 25 rejected, 2 resets).
+    std::ifstream f(std::string(DRONENAV_FIXTURE_DIR) + "/kfvo_flag_flight10.csv");
+    ASSERT_TRUE(f.good()) << "missing fixture kfvo_flag_flight10.csv";
+    std::string line;
+    std::getline(f, line);
+    VoReplayParams p = params();
+    auto val = [&](const std::string& key) {
+        const auto at = line.find(key + "=");
+        if (at == std::string::npos) throw std::runtime_error("fixture header lacks " + key);
+        return std::stod(line.substr(at + key.size() + 1));
+    };
+    p.sigma_a = val("sigma_a"); p.chi2 = val("chi2"); p.r_agree = val("r_agree");
+    p.min_inliers = static_cast<int>(val("min_inliers")); p.min_support = static_cast<int>(val("min_support"));
+    p.recover_after = static_cast<int>(val("recover_after")); p.half_stills = static_cast<int>(val("half_stills"));
+    p.half_m = -1.0;
+    std::getline(f, line);   // column names
+    VoKalmanFilter kf(p);
+    int n = 0, resets = 0, uncertain = 0;
+    while (std::getline(f, line)) {
+        std::stringstream ss(line);
+        std::string c;
+        std::vector<double> v;
+        while (std::getline(ss, c, ',')) v.push_back(std::stod(c));
+        ASSERT_EQ(v.size(), 13u);
+        if (n == 0) kf.initialize(v[9], v[10]);
+        const VoStep s{v[1], v[2], v[3]};
+        auto r = kf.advance(n ? &s : nullptr, v[4] > 0.5, v[5], v[6], static_cast<int>(v[7]), static_cast<int>(v[8]));
+        EXPECT_NEAR(r.e, v[9], 1e-6) << "still " << n;
+        EXPECT_NEAR(r.n, v[10], 1e-6) << "still " << n;
+        EXPECT_NEAR(sq(r.sqrt_p), v[11], 1e-9 * v[11]) << "still " << n;
+        EXPECT_NEAR(sq(r.sqrt_pc), v[12], 1e-9 * v[12]) << "still " << n;
+        resets += r.reset; uncertain += r.uncertain;
+        ++n;
+    }
+    EXPECT_EQ(n, 144);
+    EXPECT_EQ(resets, 2);
+    EXPECT_GT(uncertain, 0);
 }

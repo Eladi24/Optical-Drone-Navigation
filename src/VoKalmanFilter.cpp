@@ -66,6 +66,8 @@ void VoKalmanFilter::initialize(double e, double n)
     P_[2][2] = prm_.dev_sd_a * prm_.dev_sd_a;
     P_[3][3] = P_[4][4] = prm_.dev_sd_bc * prm_.dev_sd_bc;
     resetPosition(e, n);
+    // clear-evidence flag (see VoKalmanFilter.hpp): Pc starts equal to P
+    Pc_ = P_[0][0];
     initialized_ = true;
 }
 
@@ -153,7 +155,8 @@ bool VoKalmanFilter::consensusAtLatest(double& c_e, double& c_n) const
     return true;
 }
 
-VoKalmanFilter::Result VoKalmanFilter::advance(const VoStep* step, bool has_anchor, double z_e, double z_n, int inliers)
+VoKalmanFilter::Result VoKalmanFilter::advance(const VoStep* step, bool has_anchor, double z_e, double z_n, int inliers,
+                                               int runner_up_inliers)
 {
     if (!initialized_) throw std::runtime_error("VoKalmanFilter::advance before initialize");
     const double sa2 = prm_.sigma_a * prm_.sigma_a;
@@ -191,6 +194,8 @@ VoKalmanFilter::Result VoKalmanFilter::advance(const VoStep* step, bool has_anch
         }
         x_[0] += uE; x_[1] += uN;
         P_[0][0] += step->var; P_[1][1] += step->var;
+        // clear-evidence flag: Pc grows by the same step variance as P
+        Pc_ += step->var;
     }
     Result r;
     r.pred_e = x_[0]; r.pred_n = x_[1];
@@ -212,12 +217,20 @@ VoKalmanFilter::Result VoKalmanFilter::advance(const VoStep* step, bool has_anch
                     if (std::hypot(ce - x_[0], cn - x_[1]) > prm_.r_agree) {
                         resetPosition(ce, cn);
                         r.reset = true;
+                        // clear-evidence flag: a reset never restores confidence
+                        Pc_ = std::max(Pc_, sa2);
                     }
                     consec_ = 0;
                 }
             }
         } else {
+            // clear-evidence flag: Pc shrinks only on a CLEAR accepted anchor (double division: int / int truncates),
+            // with the gain the filter really applies, taken from P_ before the update loop below changes it
             // K = P H' S^-1 ; x += K r ; P -= K (H P)   (H picks the position)
+            if (static_cast<double>(runner_up_inliers) / inliers < kClearCut) {
+                const double k = P_[0][0] / (P_[0][0] + sa2);
+                Pc_ = (1 - k) * (1 - k) * Pc_ + k * k * sa2;
+            }
             double HP[2][kN];
             for (int c = 0; c < kN; ++c) { HP[0][c] = P_[0][c]; HP[1][c] = P_[1][c]; }
             for (int row = 0; row < kN; ++row) {
@@ -230,5 +243,12 @@ VoKalmanFilter::Result VoKalmanFilter::advance(const VoStep* step, bool has_anch
         }
     }
     r.e = x_[0]; r.n = x_[1];
+    if (!prm_.deviationOn()) {   // the flag is defined only for the 2-state filter (P = sigma^2 I), see the header
+        r.flag_on   = true;
+        r.sqrt_p    = std::sqrt(P_[0][0]);
+        r.sqrt_pc   = std::sqrt(Pc_);
+        r.uncertain = !(r.sqrt_pc <= prm_.sigma_a);   // written so that a NaN Pc reads UNCERTAIN, never TRACKING
+        r.r95       = std::sqrt(kChi2_95 * (Pc_ + sa2));
+    }
     return r;
 }

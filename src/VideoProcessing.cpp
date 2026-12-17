@@ -485,7 +485,8 @@ void processVideoNavigation(
                    << "Outlier_Rejected,Best_Match_Idx,Algorithm,"
                    << "Inliers,Measurement_Valid,Correct_Candidate_Rank,"
                    << "Top1_Min_Dist_M,Top5_Min_Dist_M,Top10_Min_Dist_M,"
-                   << "RunnerUp_Inliers,RunnerUp_Dist_M,H_Scale,H_Rot_Deg,H_Aniso\n";
+                   << "RunnerUp_Inliers,RunnerUp_Dist_M,H_Scale,H_Rot_Deg,H_Aniso,"
+                   << "Sqrt_P_M,Sqrt_Pc_M,Track_State,R95_M\n";
 
     // =========================================================================
     // TRAJECTORY STORAGE
@@ -751,6 +752,7 @@ void processVideoNavigation(
         std::pair<double, double> filtered_position;
         double innovation      = 0.0;
         bool   outlier_rejected = false;
+        VoKalmanFilter::Result kf_flag;   // clear-evidence flag (KF-VO only; flag_on false otherwise -> blank columns)
 
         if (kfvo) {
             // KF-VO: odometry step (replayed, past only) then the gated anchor update -- see VoKalmanFilter.hpp.
@@ -773,7 +775,8 @@ void processVideoNavigation(
             const VoKalmanFilter::Result r = kfvo->advance(
                 step, estimate.measurement_valid,
                 (raw_position.second - kfvo_lng0) * kfvo_mlng, (raw_position.first - kfvo_lat0) * kfvo_mlat,
-                estimate.inliers);
+                estimate.inliers, estimate.runner_up_inliers);
+            kf_flag = r;
             auto to_ll = [&](double e, double n) {
                 return std::pair<double, double>{kfvo_lat0 + n / kfvo_mlat, kfvo_lng0 + e / kfvo_mlng};
             };
@@ -904,7 +907,16 @@ void processVideoNavigation(
             << (estimate.runner_up_dist_m < 0 ? std::string() : std::to_string(estimate.runner_up_dist_m)) << ","
             << (estimate.h_scale > 0 ? std::to_string(estimate.h_scale) : std::string()) << ","
             << (estimate.h_scale > 0 ? std::to_string(estimate.h_rot_deg) : std::string()) << ","
-            << (estimate.h_scale > 0 ? std::to_string(estimate.h_aniso) : std::string()) << "\n";
+            << (estimate.h_scale > 0 ? std::to_string(estimate.h_aniso) : std::string()) << ","
+            // Clear-evidence flag (2026-12-17; blank unless KF-VO with the compass deviation off). R95_M only when TRACKING.
+            << std::setprecision(4);
+        if (kf_flag.flag_on)
+            telemetry_file << kf_flag.sqrt_p << "," << kf_flag.sqrt_pc << ","
+                           << (kf_flag.uncertain ? "UNCERTAIN" : "TRACKING") << ",";
+        else
+            telemetry_file << ",,,";
+        if (kf_flag.flag_on && !kf_flag.uncertain) telemetry_file << kf_flag.r95;
+        telemetry_file << "\n";
         // Flushed every frame (not just at loop exit) so a run that's killed
         // partway through -- e.g. for a quick "run ~1 min, inspect partial
         // results" iteration check -- doesn't lose buffered-but-unwritten
@@ -969,6 +981,22 @@ void processVideoNavigation(
                 std::ostringstream oo; oo << "outliers " << std::fixed
                                           << std::setprecision(0) << opct << "%";
                 put(oo.str(), 0.8 * s, cv::Scalar(200, 200, 200), 2, int(45 * s));
+            }
+            if (kf_flag.flag_on) {   // clear-evidence flag badge: lime TRACKING (+ r95) / coral UNCERTAIN
+                const bool u = kf_flag.uncertain;
+                const int bh2 = int(56 * s);
+                cv::rectangle(sidebar, cv::Rect(m, y - int(40 * s), side_w - 2 * m, bh2),
+                              u ? cv::Scalar(89, 111, 255) : cv::Scalar(200, 245, 230), cv::FILLED);
+                std::ostringstream b;
+                b << (u ? "UNCERTAIN" : "TRACKING");
+                if (!u) b << "  r95 " << std::fixed << std::setprecision(0) << kf_flag.r95 << " m";
+                cv::putText(sidebar, b.str(), cv::Point(m + int(10 * s), y), cv::FONT_HERSHEY_SIMPLEX, 0.75 * s,
+                            u ? cv::Scalar(5, 11, 42) : cv::Scalar(60, 70, 0), 2, cv::LINE_AA);
+                y += bh2;
+                std::ostringstream q;
+                q << "sqrtP " << std::fixed << std::setprecision(0) << kf_flag.sqrt_p << "  sqrtPc "
+                  << kf_flag.sqrt_pc << " m";
+                put(q.str(), 0.65 * s, cv::Scalar(220, 220, 220), 2, int(45 * s));
             }
             if (outlier_rejected)
                 put("OUTLIER REJECTED", 0.75 * s, cv::Scalar(0, 0, 255), 2, int(45 * s));
