@@ -44,8 +44,14 @@ where the flight crosses open water, which gives the matcher nothing to hold on 
 
 | Evaluation set (live filter) | Median error | Within 100 m |
 |---|---|---|
+| **Final test: 2 sealed AerialVL flights** (kept unopened until the test, run once) | **21 m** | **97.5%** |
 | 3 held-out UAV-VisLoc flights (never used for development) | 41 m | 80% |
-| 2 unseen AerialVL flights (midday, late afternoon) | 40 m / 35 m | 82% / 100% |
+| 2 earlier unseen AerialVL flights (midday, late afternoon) | 40 m / 35 m | 82% / 100% |
+
+On the final test the system also reported its own failures: the only stretch more than 100 m off (a wrong
+re-initialisation at the end of one flight) was flagged as UNCERTAIN before the error passed 100 m, while only 3% of all
+frames were flagged. The pass criteria (median at most 30 m, at least 90% within 100 m, and the flag catching at least
+85% of frames off by more than 100 m) were committed before the test data was opened.
 
 All numbers come from the live (causal) filter, which only uses frames up to the current one. Smoothing the whole
 flight offline, as a reference ceiling, brings the held-out median to 32 m. The held-out flights were last run before the
@@ -62,6 +68,10 @@ most recent matching improvement (candidate re-centring). Figures are regenerate
 - **VO-driven Kalman filter**: the odometry drives the prediction, map matches are fused only if they pass a
   chi-square consistency gate, and after repeated rejections the filter re-initialises from a vote over recent matches.
   Wrong matches that agree with each other are the main failure mode, so the gate and the vote do most of the work.
+- **A failure flag that knows when it is lost**: besides the filter's own uncertainty, which shrinks with every
+  accepted match whether it is right or not, the filter tracks how much of its confidence comes from *unambiguous*
+  matches (the best satellite crop clearly beats every competitor elsewhere on the map). When that evidence runs out the
+  position is reported as UNCERTAIN; otherwise as TRACKING with a 95% error radius.
 - **Modular pipeline**: retrieval and matching sit behind independent interfaces (`IRetrievalStage` /
   `IMatchingStage`), so each can be swapped and benchmarked in isolation. Classical baselines (ORB, SIFT, AKAZE,
   colour histograms, Lucas-Kanade optical flow) remain available for comparison.
@@ -85,6 +95,7 @@ Camera frame -> Preprocessing: north-up rotation (compass), ground-sample-distan
                                (XFeat or DISK + LightGlue), position from the best homography
              -> Odometry:      frame-to-frame registration -> metric step (altitude, attitude, compass)
              -> Fusion:        VO-driven Kalman filter with a chi-square gate and consensus recovery
+             -> Self-check:    TRACKING (with a 95% radius) or UNCERTAIN, from unambiguous evidence only
              -> Output:        live view, per-frame telemetry CSV, error against ground truth
 ```
 
@@ -155,7 +166,8 @@ ONNX Runtime (classical algorithms only).
 ## Status
 
 Actively developed research software. The full pipeline runs live end to end in C++: learned retrieval and matching,
-visual odometry, and the VO-driven filter. Current work focuses on the remaining failure mode (consistent wrong
-matches), on a calibrated uncertainty output that flags when the position should not be trusted, and on more accurate
-local registration once the right map region is found. Real-time deployment on an embedded GPU (NVIDIA Jetson Orin)
-follows once accuracy targets are met.
+visual odometry, the VO-driven filter and its failure flag. The accuracy and uncertainty targets of the fusion phase
+were met on sealed test data in December 2026. Current work: the remaining failure mode (the filter re-initialising onto
+a wrong but self-consistent position), more accurate local registration once the right map region is found (on the final
+test, fewer than half of the frames are within 20 m), and a final re-run of the held-out flights. Real-time deployment on an
+embedded GPU (NVIDIA Jetson Orin) comes next.
